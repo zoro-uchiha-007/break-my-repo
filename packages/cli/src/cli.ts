@@ -333,6 +333,13 @@ async function main(): Promise<void> {
     let hintsUsed = 0;
     let wrongGuesses = 0;
     let solved = false;
+    let interrupted = false;
+
+    rl.on('SIGINT', () => {
+      interrupted = true;
+      rl.close();
+      process.exit(130);
+    });
 
     try {
       while (true) {

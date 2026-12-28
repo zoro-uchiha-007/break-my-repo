@@ -1,33 +1,42 @@
 # Break My Repo
 
-A debugging game that plants **one realistic bug** in a temporary copy of your JavaScript/TypeScript repository and times how long you take to find it.
+A friendly game that helps you spot realistic bugs in real code — even if you build with AI and don't read code well.
 
 ![Break My Repo Demo](./docs/assets/demo.gif)
 
-- **CLI** (`packages/cli`): Works on your real JS/TS repos that have tests, using the TypeScript AST compiler API—never regex/text replacement.
-- **Web Demo** (`apps/web`): 5 built-in code puzzles with a live timer, hints, diff reveal, and shareable score. Zero uploads, zero backend, zero code execution.
-- **Sample App** (`examples/sample-app`): Small Node test project used for verifying and demonstrating the CLI.
+---
 
-> **Live Demo:** [https://break-my-repo.vercel.app](https://break-my-repo.vercel.app)
+## Play in Your Browser
+
+**No install, no account, nothing uploaded.** Open the game on your phone or laptop:
+
+👉 **[https://break-my-repo.vercel.app](https://break-my-repo.vercel.app)**
+
+- **Beginner Mode (on by default):** Starts with a 3-step visual walkthrough, tells each puzzle as an everyday story (like *"Signed-out users get in"*), explains any line in plain English when you tap it, removes timer pressure and penalties, and gives you a copyable prompt to ask your AI coding tool after each round.
+- **Expert Mode:** Includes a live timer, scoring, hints penalty, unified diff reveal, and a shareable score card.
+
+![Web Demo Screenshot](./docs/assets/web-demo.png)
 
 ---
 
-## Safety First
+## Advanced: Run the CLI on Your Own Repo
 
 > **Warning:** The CLI runs your project's test suite. Use it **only on trusted code**.
 
-- **Original files are never modified.** Work happens exclusively inside a fresh temporary directory under the OS temp folder.
-- **No symlinked `node_modules`.** `node_modules` is copied into the temp folder (if it exceeds `--max-node-modules-mb`, the CLI stops and asks before proceeding).
-- **`.env` files are skipped by default.** (Use `--include-env` only if tests require them and you explicitly approve.)
-- **Automatic safe cleanup.** The temp folder is deleted when the game ends, on `Ctrl+C` (`SIGINT`), `SIGTERM`, or unexpected errors—and only after verifying the folder is inside `os.tmpdir()` and carries this run's ownership token.
-- **Test-run timeout.** Every test execution has a strict timeout (default `30000ms`) and kills the full process tree if a planted bug triggers an infinite loop.
-- **Flakiness guard.** Baseline tests must **pass twice** before planting a bug, and a candidate bug is kept only if it makes tests **fail twice consistently**.
+The CLI (`packages/cli`) plants **one realistic bug** in a temporary copy of your JavaScript/TypeScript project using the TypeScript AST compiler API (never regex/text replacement) and times how long you take to find it.
 
----
+![CLI Screenshot](./docs/assets/cli-session.png)
 
-## Bug Types (AST-Based)
+### Safety Guarantees
 
-All mutations are generated using the TypeScript compiler API (`typescript`) and re-parsed to guarantee zero syntax errors:
+- **Original files are never modified.** All edits happen inside a fresh temporary folder under `os.tmpdir()`.
+- **No symlinked `node_modules`.** `node_modules` is copied into the temp folder (and stops to ask if it exceeds `--max-node-modules-mb`, default `500`).
+- **`.env` files are skipped by default.** Pass `--include-env` only if tests need them and you explicitly approve.
+- **Safe automatic cleanup.** The temp folder is deleted when the game ends, on `Ctrl+C` (`SIGINT`), `SIGTERM`, or errors—only after verifying it is inside `os.tmpdir()` and carries this run's ownership token.
+- **Test-run timeout.** Every test execution has a strict timeout (default `30000ms`) and kills the process tree if a planted bug causes an infinite loop.
+- **Flakiness guard.** Baseline tests must **pass twice** before planting a bug, and a bug is kept only if tests **fail twice consistently**.
+
+### Bug Types
 
 | Bug Type | Example |
 |---|---|
@@ -37,11 +46,7 @@ All mutations are generated using the TypeScript compiler API (`typescript`) and
 | `swapped-arguments` | `applyEntry(from, to, amt)` → `applyEntry(to, from, amt)` |
 | `removed-check` | Deletes a guard `if (...) return/throw ...;` |
 
----
-
-## CLI Usage
-
-> Not published to npm yet. Run locally from this repository after building:
+### Local Setup (not published to npm yet)
 
 ```bash
 npm --prefix packages/cli install
@@ -51,11 +56,7 @@ npm --prefix packages/cli run build
 node packages/cli/dist/cli.js examples/sample-app
 ```
 
-When published in the future, it can be invoked directly with:
-
-```bash
-npx break-my-repo [target-dir] [options]
-```
+When published in the future, it can be run directly with `npx break-my-repo [target-dir]`.
 
 ### Options
 
@@ -69,7 +70,7 @@ npx break-my-repo [target-dir] [options]
 | `--max-node-modules-mb <n>` | Max `node_modules` size allowed to copy (default: `500`) |
 | `--non-interactive` | Plant & verify a bug, print JSON summary, and clean up |
 
-### During a Round
+### During a CLI Round
 
 ```text
 guess> src/cart.mjs:29   # Submit your guess (file:line)
@@ -77,38 +78,17 @@ guess> hint              # Reveal up to 4 graduated hints (-150 pts each)
 guess> give up           # End the round and inspect the unified diff
 ```
 
----
-
-## Screenshots
-
-| CLI Session (`examples/sample-app`) | Web Demo (Desktop & Puzzles) |
-|---|---|
-| ![CLI Screenshot](./docs/assets/cli-session.png) | ![Web Demo Screenshot](./docs/assets/web-demo.png) |
-
----
-
-## Web Demo Development
+### Development & Tests
 
 ```bash
-npm --prefix apps/web install
-npm --prefix apps/web run dev
-npm --prefix apps/web run build
-```
-
-All 5 puzzles are static TypeScript snippets bundled in `apps/web/src/data/puzzles.ts`. Visitor code is never uploaded, sent to a server, or executed.
-
----
-
-## Running Tests
-
-```bash
-# CLI unit tests (AST mutators, sandbox safety, timeout handling, scoring, diff)
+# CLI unit tests
 npm --prefix packages/cli test
 
 # Sample app tests
 npm --prefix examples/sample-app test
 
-# Web demo production build
+# Web demo dev / production build
+npm --prefix apps/web run dev
 npm --prefix apps/web run build
 ```
 
