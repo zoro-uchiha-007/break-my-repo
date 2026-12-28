@@ -14,6 +14,8 @@ A friendly game that helps you spot realistic bugs in real code — even if you 
 
 - **Beginner Mode (on by default):** Starts with a 3-step visual walkthrough, tells each puzzle as an everyday story (like *"Signed-out users get in"*), explains any line in plain English when you tap it, removes timer pressure and penalties, and gives you a copyable prompt to ask your AI coding tool after each round.
 - **Expert Mode:** Includes a live timer, scoring, hints penalty, unified diff reveal, and a shareable score card.
+- **Play Your Own Code (browser only):** Click **Own code** to drop a folder or ZIP, pick files, or paste a public GitHub link (JS/TS only). Everything is parsed in your browser using the TypeScript AST compiler — **never uploaded, run, or rendered as HTML**. Automatically skips `.env`, `node_modules`, build output, test files, and files over 200 KB (limits: 10 MB ZIP, 25 MB unpacked, 300 files). Custom puzzles are labeled **"Not verified by tests"**.
+- **Smooth, fast animations:** Drop-zone glow, brief "planting the bug" animation, wrong-guess shake, correct-guess celebration, and view transitions — automatically disabled when `prefers-reduced-motion` is enabled.
 
 ![Web Demo Screenshot](./docs/assets/web-demo.png)
 
