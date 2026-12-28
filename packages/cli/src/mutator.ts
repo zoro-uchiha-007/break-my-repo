@@ -15,11 +15,14 @@ const SKIP_DIRS = new Set([
   '.vercel',
   'coverage',
   '__tests__',
+  'test',
+  'tests',
 ]);
 
 function isTestFile(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.d.ts')) return true;
+  if (/^test\.(ts|tsx|js|jsx|mjs|cjs)$/.test(lower)) return true;
   return (
     lower.includes('.test.') ||
     lower.includes('.spec.') ||

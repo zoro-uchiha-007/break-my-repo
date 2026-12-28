@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { buildUnifiedDiff } from './diff.js';
 import { calculateScore, getHint, isCorrectGuess, parseGuess } from './game.js';
-import { generateMutationsForSource } from './mutator.js';
+import { generateMutationsForProject, generateMutationsForSource } from './mutator.js';
+import { execFileSync } from 'node:child_process';
 import { runTests } from './runner.js';
 import { createSandbox, isEnvFile, safeCleanupSandbox } from './sandbox.js';
 
@@ -157,4 +159,69 @@ test('game guess parsing, hints, scoring, and diff', () => {
   const diff = buildUnifiedDiff('src/cart.mjs', candidate.originalSource, candidate.mutatedSource);
   assert.ok(diff.some((d) => d.kind === 'remove' && d.text.includes('===')));
   assert.ok(diff.some((d) => d.kind === 'add' && d.text.includes('!==')));
+});
+
+test('mutator skips test/ and tests/ directories', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bmr-skip-tests-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'test'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'app.js'), 'export const ok = (a) => a === 1;\n');
+    fs.writeFileSync(path.join(dir, 'test', 'helper.js'), 'export const bad = (a) => a === 2;\n');
+    fs.writeFileSync(path.join(dir, 'tests', 'util.js'), 'export const bad2 = (a) => a === 3;\n');
+
+    const candidates = generateMutationsForProject(dir);
+    const files = new Set(candidates.map((c) => c.file));
+    assert.ok(files.has('src/app.js'));
+    assert.equal(files.has('test/helper.js'), false);
+    assert.equal(files.has('tests/util.js'), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('packed tarball includes README/LICENSE and bin --version works when installed', () => {
+  const cliRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const tmpInstall = fs.mkdtempSync(path.join(os.tmpdir(), 'bmr-pack-test-'));
+  try {
+    const packOut = execFileSync('npm', ['pack', '--pack-destination', tmpInstall], {
+      cwd: cliRoot,
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+    }).trim();
+    const tarballName = packOut.split(/\r?\n/).pop()!.trim();
+    const tarballPath = path.join(tmpInstall, tarballName);
+    assert.ok(fs.existsSync(tarballPath), 'tarball should exist');
+
+    // Verify README.md and LICENSE are inside package tarball
+    const tarList = execFileSync('tar', ['-tzf', tarballPath], { encoding: 'utf8' });
+    assert.ok(tarList.includes('package/README.md'), 'README.md missing from tarball');
+    assert.ok(tarList.includes('package/LICENSE'), 'LICENSE missing from tarball');
+    assert.ok(tarList.includes('package/dist/cli.js'), 'dist/cli.js missing from tarball');
+
+    // Install tarball in isolated temp folder and run installed bin --version
+    fs.writeFileSync(
+      path.join(tmpInstall, 'package.json'),
+      JSON.stringify({ name: 'pack-consumer', private: true })
+    );
+    execFileSync('npm', ['install', '--no-audit', '--no-fund', tarballPath], {
+      cwd: tmpInstall,
+      stdio: 'pipe',
+      shell: process.platform === 'win32',
+    });
+
+    const binName = process.platform === 'win32' ? 'break-my-repo.cmd' : 'break-my-repo';
+    const binPath = path.join(tmpInstall, 'node_modules', '.bin', binName);
+    assert.ok(fs.existsSync(binPath), 'installed bin should exist');
+
+    const versionOut = execFileSync(binPath, ['--version'], {
+      cwd: tmpInstall,
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+    }).trim();
+    assert.equal(versionOut, '0.1.0');
+  } finally {
+    fs.rmSync(tmpInstall, { recursive: true, force: true });
+  }
 });

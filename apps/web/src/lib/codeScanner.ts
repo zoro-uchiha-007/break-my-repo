@@ -19,6 +19,8 @@ const SKIPPED_SEGMENTS = new Set([
   '.vercel',
   'coverage',
   '__tests__',
+  'test',
+  'tests',
   '.turbo',
   '.cache',
 ]);
@@ -35,6 +37,7 @@ export interface ScanResult {
   skippedLarge: number;
   skippedDirs: number;
   skippedUnsupported: number;
+  omittedCount?: number;
   sourceLabel: string;
 }
 
@@ -68,6 +71,7 @@ export function isSkippedDirectory(relPath: string): boolean {
 export function isTestFilePath(relPath: string): boolean {
   const base = (relPath.split('/').pop() ?? '').toLowerCase();
   if (base.endsWith('.d.ts')) return true;
+  if (/^test\.(ts|tsx|js|jsx|mjs|cjs)$/.test(base)) return true;
   return (
     base.includes('.test.') ||
     base.includes('.spec.') ||
@@ -86,9 +90,14 @@ function makeSkippedSummary(res: ScanResult): string {
   const parts: string[] = [];
   if (res.skippedEnv > 0) parts.push(`${res.skippedEnv} .env`);
   if (res.skippedLarge > 0) parts.push(`${res.skippedLarge} large (>200 KB)`);
-  if (res.skippedDirs > 0) parts.push(`${res.skippedDirs} build/dependency`);
+  if (res.skippedDirs > 0) parts.push(`${res.skippedDirs} build/dependency/test`);
   if (res.skippedUnsupported > 0) parts.push(`${res.skippedUnsupported} non-JS/TS`);
-  return parts.length > 0 ? `Skipped: ${parts.join(', ')}.` : '';
+  const omittedNote =
+    res.omittedCount && res.omittedCount > 0
+      ? ` ${res.omittedCount} eligible file${res.omittedCount === 1 ? ' was' : 's were'} left out (limit ${LIMITS.maxFileCount} or fetch failed).`
+      : '';
+  const skipped = parts.length > 0 ? `Skipped: ${parts.join(', ')}.` : '';
+  return `${skipped}${omittedNote}`.trim();
 }
 
 export { makeSkippedSummary };
@@ -470,32 +479,62 @@ export async function readFilesFromGitHub(repoUrl: string): Promise<ScanResult> 
     return validateNonEmpty(result);
   }
 
-  // Fetch at most 20 representative small files to stay well within GitHub rate limits
-  const toFetch = candidates.slice(0, 20);
+  // Fetch up to LIMITS.maxFileCount (300) eligible files with limited concurrency
+  const toFetch = candidates.slice(0, LIMITS.maxFileCount);
+  let omittedCount = Math.max(0, candidates.length - toFetch.length);
   let totalBytes = 0;
+  let rateLimited = false;
+  let exceededSize = false;
+  let cursor = 0;
+  const CONCURRENCY = 6;
 
-  for (const c of toFetch) {
-    const rawUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${encodeURIComponent(branch)}/${c.path}`;
-    let fileRes: Response;
-    try {
-      fileRes = await fetch(rawUrl);
-    } catch {
-      continue;
+  const worker = async () => {
+    while (true) {
+      if (rateLimited || exceededSize) return;
+      const idx = cursor++;
+      if (idx >= toFetch.length) return;
+      const c = toFetch[idx];
+      const encodedPath = c.path.split('/').map(encodeURIComponent).join('/');
+      const rawUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${encodeURIComponent(branch)}/${encodedPath}`;
+      let fileRes: Response;
+      try {
+        fileRes = await fetch(rawUrl);
+      } catch {
+        omittedCount++;
+        continue;
+      }
+      if (fileRes.status === 403 || fileRes.status === 429) {
+        rateLimited = true;
+        return;
+      }
+      if (!fileRes.ok) {
+        omittedCount++;
+        continue;
+      }
+      const content = await fileRes.text();
+      const bytes = new TextEncoder().encode(content).byteLength;
+      if (totalBytes + bytes > LIMITS.maxUnpackedBytes) {
+        exceededSize = true;
+        return;
+      }
+      totalBytes += bytes;
+      result.files.push({ path: c.path, content, bytes });
     }
-    if (fileRes.status === 403 || fileRes.status === 429) {
-      throw new CodeScanError(
-        'GitHub rate limit reached while reading files. Try dropping a ZIP or folder instead.'
-      );
-    }
-    if (!fileRes.ok) continue;
-    const content = await fileRes.text();
-    const bytes = new TextEncoder().encode(content).byteLength;
-    totalBytes += bytes;
-    if (totalBytes > LIMITS.maxUnpackedBytes) {
-      throw new CodeScanError('The repository files exceeded the browser size limit.');
-    }
-    result.files.push({ path: c.path, content, bytes });
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, toFetch.length) }, () => worker())
+  );
+
+  if (rateLimited) {
+    throw new CodeScanError(
+      'GitHub rate limit reached while reading files. Try dropping a ZIP or folder instead.'
+    );
   }
+  if (exceededSize) {
+    throw new CodeScanError('The repository files exceeded the browser size limit.');
+  }
+  result.omittedCount = omittedCount;
 
   return validateNonEmpty(result);
 }
