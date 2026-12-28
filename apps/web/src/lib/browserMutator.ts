@@ -292,17 +292,17 @@ function getPlainStory(bugType: BugType): {
       return {
         shouldDo: 'Stop at the exact right number or list position.',
         goingWrong: 'A calculation or boundary is off by 1 — going one step too far or stopping one step short.',
-        whatBroke: 'A boundary check (`<` vs `<=`) or `+ 1` / `- 1` adjustment was shifted by one.',
+        whatBroke: 'A boundary check (< vs <=) or + 1 / - 1 adjustment was shifted by one.',
         whyItMatters: 'Off-by-one bugs cause duplicate items, skipped items, or slightly wrong totals.',
         howToFix: 'Restore the original boundary or offset shown in the diff.',
       };
     case 'removed-await':
       return {
         shouldDo: 'Wait for a slow step to finish before using its result.',
-        goingWrong: 'A step stopped waiting (`await`), so later code may receive a "still loading" placeholder instead of real data.',
-        whatBroke: 'An `await` keyword was removed from an async call.',
+        goingWrong: 'A step stopped waiting (await), so later code may receive a "still loading" placeholder instead of real data.',
+        whatBroke: 'An await keyword was removed from an async call.',
         whyItMatters: 'Using unfinished data can cause weird "NaN" values, blank screens, or silent failures.',
-        howToFix: 'Put `await` back in front of the async call.',
+        howToFix: 'Put await back in front of the async call.',
       };
     case 'swapped-arguments':
       return {
@@ -316,9 +316,9 @@ function getPlainStory(bugType: BugType): {
       return {
         shouldDo: 'Check for bad or risky situations before continuing.',
         goingWrong: 'A safety guard check was deleted, so the code now keeps going even when it should stop.',
-        whatBroke: 'An `if (...) return/throw` guard check was removed.',
+        whatBroke: 'A safety check (if ... return/throw) was removed.',
         whyItMatters: 'Without guard checks, invalid inputs can corrupt data or trigger confusing errors later.',
-        howToFix: 'Restore the missing `if` safety check right above the affected line.',
+        howToFix: 'Restore the missing safety check right above the affected line.',
       };
   }
 }

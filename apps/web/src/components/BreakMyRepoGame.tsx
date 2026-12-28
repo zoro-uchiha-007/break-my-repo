@@ -537,7 +537,7 @@ export default function BreakMyRepoGame() {
                     key={p.id}
                     type="button"
                     onClick={() => switchPuzzle(idx)}
-                    className={`text-left rounded-xl border px-3.5 py-3 transition-all cursor-pointer min-h-[58px] ${
+                    className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer min-h-[60px] ${
                       active
                         ? isBeginner
                           ? 'bg-[#191c24] border-emerald-500/60 shadow-[0_0_0_1px_rgba(16,185,129,0.2)]'
@@ -562,7 +562,7 @@ export default function BreakMyRepoGame() {
                         </span>
                       ) : null}
                     </div>
-                    <div className="text-sm font-semibold text-[#eef0f6] truncate">
+                    <div className="text-sm font-semibold text-[#eef0f6] leading-snug">
                       {isBeginner ? p.beginnerTitle : p.title}
                     </div>
                   </button>
@@ -613,7 +613,11 @@ export default function BreakMyRepoGame() {
                   </div>
                   {isBeginner ? (
                     <span className="text-xs font-medium text-emerald-400 shrink-0">
-                      3. Tap any line
+                      {isFinished
+                        ? currentRecord?.solved
+                          ? '✓ Solved'
+                          : 'Revealed'
+                        : '3. Tap any line'}
                     </span>
                   ) : (
                     <div className="font-mono text-xs text-amber-400 shrink-0 tabular-nums">
@@ -675,10 +679,10 @@ export default function BreakMyRepoGame() {
                             } ${rowBg}`}
                           >
                             <td
-                              className={`select-none text-right pl-3 pr-2 w-12 align-top tabular-nums ${numColor}`}
+                              className={`select-none whitespace-nowrap text-right pl-3 pr-2.5 min-w-[3.5rem] align-middle tabular-nums ${numColor}`}
                             >
                               {marker ? (
-                                <span className="inline-block w-3 mr-1 text-center">{marker}</span>
+                                <span className="inline-block w-3.5 mr-1 text-center">{marker}</span>
                               ) : null}
                               {lineNum}
                             </td>

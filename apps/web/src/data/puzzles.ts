@@ -103,11 +103,11 @@ export function verifySession(
     beginnerHints: [
       'Think about how you check if a milk carton is past its expiry date: is today before or after the date?',
       'Look at the lines that check the time and decide whether to say "expired".',
-      'Look closely at line 15 — the `<` arrow is pointing the wrong way!',
+      'Look closely at line 15 — the < arrow is pointing the wrong way!',
     ],
     whatBroke: 'The app checks if right now is BEFORE the expiry date and treats that as expired — completely backwards.',
     whyItMatters: 'Active customers get locked out of their accounts, and old expired sign-in passes stay usable — a serious security risk.',
-    howToFix: 'Change `<` to `>=` on line 15 so a pass is only expired once the current time reaches or passes its expiry time.',
+    howToFix: 'Change < to >= on line 15 so a pass is only expired once the current time reaches or passes its expiry time.',
     aiPrompt: 'In src/auth/verifySession.ts, valid sessions are rejected as expired while expired sessions are allowed through. Please check the expiration comparison in verifySession (around line 15) and flip it so a session is expired only when now >= session.expiresAt. Add tests for both active and expired sessions.',
   },
   {
@@ -192,11 +192,11 @@ export function paginate<T>(
     beginnerHints: [
       'When you want 2 items starting at position 0, you grab 0 and 1 — NOT 0, 1, and 2.',
       'Look at the repeating line that copies items into the page list.',
-      'Line 20 uses `<= end`, which grabs one extra step past where the page should stop!',
+      'Line 20 uses <= end, which grabs one extra step past where the page should stop!',
     ],
-    whatBroke: 'The repeat loop uses `<=` ("up to and including") instead of `<` ("stop before"), so it grabs one item too many on every page.',
+    whatBroke: 'The repeat loop uses <= ("up to and including") instead of < ("stop before"), so it grabs one item too many on every page.',
     whyItMatters: 'Product grids look crooked, shoppers see duplicate items when tapping Next Page, and mobile layouts can break.',
-    howToFix: 'Change `i <= end` to `i < end` on line 20 so the page contains exactly `pageSize` items.',
+    howToFix: 'Change i <= end to i < end on line 20 so the page contains exactly pageSize items.',
     aiPrompt: 'In src/api/paginate.ts, paginate() returns pageSize + 1 items per page and overlaps with the next page. Please inspect the loop condition around line 20 and change `i <= end` to `i < end`. Add a test confirming page 1 and page 2 do not overlap.',
   },
   {
@@ -264,11 +264,11 @@ export async function calculateInvoiceTotal(
     beginnerHints: [
       'Imagine doing math with an empty receipt envelope before opening it to read the number inside.',
       'Look at the line that asks the internet helper for the tax rate.',
-      'Line 16 is missing the word `await` in front of `getTaxRate(input.region)`!',
+      'Line 16 is missing the word await in front of getTaxRate(input.region)!',
     ],
-    whatBroke: 'The code forgot to wait (`await`) for the tax rate to come back, so it tried to add 1 to a "still loading" placeholder instead of a real number.',
+    whatBroke: 'The code forgot to wait (await) for the tax rate to come back, so it tried to add 1 to a "still loading" placeholder instead of a real number.',
     whyItMatters: 'Customers see "NaN" instead of a dollar amount at checkout, and payments fail completely.',
-    howToFix: 'Add `await` before `getTaxRate(input.region)` on line 16 so JavaScript waits for the real tax number first.',
+    howToFix: 'Add await before getTaxRate(input.region) on line 16 so JavaScript waits for the real tax number first.',
     aiPrompt: 'In src/billing/charge.ts, calculateInvoiceTotal() returns NaN because the tax rate lookup is not awaited. Please add `await` before `getTaxRate(input.region)` on line 16 and verify the tests pass.',
   },
   {
@@ -354,13 +354,13 @@ export function transferFunds(
       30: 'Ends the transfer function.',
     },
     beginnerHints: [
-      'Check the order in which the two accounts are handed to `applyEntry`.',
-      'The helper expects `(who loses money, who gains money, amount)`.',
-      'Look at line 29: `toAccount` and `fromAccount` are swapped!',
+      'Check the order in which the two accounts are handed to applyEntry.',
+      'The helper expects (who loses money, who gains money, amount).',
+      'Look at line 29: toAccount and fromAccount are swapped!',
     ],
-    whatBroke: 'The sender and recipient were handed to `applyEntry` in the reverse order, so the money moved backwards.',
+    whatBroke: 'The sender and recipient were handed to applyEntry in the reverse order, so the money moved backwards.',
     whyItMatters: 'Every transfer or refund charges the wrong person — a nightmare bug because the app doesn’t crash or show any error!',
-    howToFix: 'Swap the first two items on line 29 so it reads `applyEntry(fromAccount, toAccount, amount)`.',
+    howToFix: 'Swap the first two items on line 29 so it reads applyEntry(fromAccount, toAccount, amount).',
     aiPrompt: 'In src/ledger/transfer.ts, transferFunds() moves money in the wrong direction because the arguments to applyEntry() are swapped. Please update line 29 to `applyEntry(fromAccount, toAccount, amount)` and add a unit test checking both balances.',
   },
   {
@@ -433,12 +433,12 @@ export function reserveStock(
     },
     beginnerHints: [
       'Is anything stopping a shopper from buying 10 items when only 3 are left?',
-      'Look right before the code subtracts `qty` from `item.available`.',
+      'Look right before the code subtracts qty from item.available.',
       'Tap line 15 — a safety check for "not enough stock" is missing right there!',
     ],
     whatBroke: 'The safety check that verifies enough items are in stock was accidentally deleted right before subtracting the order amount.',
     whyItMatters: 'You end up promising items you don’t actually have, leading to angry customers, refunds, and overselling.',
-    howToFix: 'Add a guard check before line 15: `if (qty > item.available) throw new Error("InsufficientStockError");`.',
+    howToFix: 'Add a guard check before line 15 that stops with an error whenever qty is greater than item.available.',
     aiPrompt: 'In src/orders/reserve.ts, reserveStock() allows available stock to go negative when qty exceeds item.available. Please add a guard check before line 15 that throws InsufficientStockError when qty > item.available, and add a test for overselling.',
   },
 ];

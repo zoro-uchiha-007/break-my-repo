@@ -77,25 +77,16 @@ export default function OwnCodeUploader({
       aria-label="Play with your own code"
       className="view-enter rounded-2xl border border-[#252936] bg-[#13151b] p-5 sm:p-6 space-y-5 shadow-2xl shadow-black/40"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-xs font-bold uppercase tracking-wider text-cyan-400">
-            Browser only · No backend · Nothing uploaded
-          </p>
-          <h2 className="text-xl sm:text-2xl font-bold text-[#eef0f6]">
-            {isBeginner ? 'Try it on your own code' : 'Load your own JS/TS repo'}
-          </h2>
-          <p className="text-sm text-[#9aa2ba]">
-            Drop a folder or ZIP, pick files, or paste a public GitHub link. Parsed right inside your browser — we never upload, run, or render your code as HTML.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="min-h-[40px] px-3.5 rounded-xl border border-[#252936] hover:border-[#373d52] text-sm font-semibold text-[#a6adc4] hover:text-[#eef0f6] cursor-pointer"
-        >
-          Back to puzzles
-        </button>
+      <div className="space-y-1">
+        <p className="text-xs font-bold uppercase tracking-wider text-cyan-400">
+          Browser only · No backend · Nothing uploaded
+        </p>
+        <h2 className="text-xl sm:text-2xl font-bold text-[#eef0f6]">
+          {isBeginner ? 'Try it on your own code' : 'Load your own JS/TS repo'}
+        </h2>
+        <p className="text-sm text-[#9aa2ba]">
+          Drop a folder or ZIP, pick files, or paste a public GitHub link. Parsed right inside your browser — we never upload, run, or render your code as HTML.
+        </p>
       </div>
 
       {/* Drag & Drop Zone */}
