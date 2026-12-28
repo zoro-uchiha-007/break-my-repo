@@ -8,7 +8,7 @@ A debugging game that plants **one realistic bug** in a temporary copy of your J
 - **Web Demo** (`apps/web`): 5 built-in code puzzles with a live timer, hints, diff reveal, and shareable score. Zero uploads, zero backend, zero code execution.
 - **Sample App** (`examples/sample-app`): Small Node test project used for verifying and demonstrating the CLI.
 
-> **Live Demo:** _Deploying to Vercel — link will be updated here._
+> **Live Demo:** [https://break-my-repo.vercel.app](https://break-my-repo.vercel.app)
 
 ---
 
