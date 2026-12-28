@@ -1,0 +1,615 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { PUZZLES, type Puzzle } from '@/data/puzzles';
+
+interface PuzzleRecord {
+  solved: boolean;
+  gaveUp: boolean;
+  elapsedSec: number;
+  hintsUsed: number;
+  wrongGuesses: number;
+  score: number;
+}
+
+function formatTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function computeScore(params: {
+  solved: boolean;
+  elapsedSec: number;
+  hintsUsed: number;
+  wrongGuesses: number;
+}): number {
+  if (!params.solved) return 0;
+  const timePenalty = Math.min(500, params.elapsedSec * 2);
+  const hintPenalty = params.hintsUsed * 150;
+  const wrongPenalty = params.wrongGuesses * 50;
+  return Math.max(50, 1000 - timePenalty - hintPenalty - wrongPenalty);
+}
+
+function buildShareText(
+  puzzle: Puzzle,
+  record: PuzzleRecord,
+  allRecords: Record<string, PuzzleRecord>
+): string {
+  const completedCount = Object.values(allRecords).filter((r) => r.solved).length;
+  const totalScore = Object.values(allRecords).reduce((sum, r) => sum + r.score, 0);
+  const badge = record.solved
+    ? record.hintsUsed === 0 && record.wrongGuesses === 0
+      ? '🎯'
+      : '✅'
+    : '💀';
+  const hintDots = '💡'.repeat(record.hintsUsed) || 'No hints';
+  return [
+    `Break My Repo ${badge} — "${puzzle.title}"`,
+    `Score: ${record.score} | Time: ${formatTime(record.elapsedSec)} | ${hintDots}`,
+    `Wrong guesses: ${record.wrongGuesses} | Progress: ${completedCount}/${PUZZLES.length} (${totalScore} pts)`,
+  ].join('\n');
+}
+
+export default function BreakMyRepoGame() {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [selectedLine, setSelectedLine] = useState<number | null>(null);
+  const [manualLine, setManualLine] = useState('');
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [hintsUsed, setHintsUsed] = useState(0);
+  const [wrongLines, setWrongLines] = useState<number[]>([]);
+  const [records, setRecords] = useState<Record<string, PuzzleRecord>>({});
+  const [statusMessage, setStatusMessage] = useState<{
+    tone: 'neutral' | 'warn' | 'error' | 'success';
+    text: string;
+  } | null>(null);
+  const [copiedShare, setCopiedShare] = useState(false);
+
+  const puzzle = PUZZLES[activeIndex];
+  const currentRecord = records[puzzle.id];
+  const isFinished = Boolean(currentRecord);
+  const lines = useMemo(() => puzzle.code.split('\n'), [puzzle.code]);
+
+  const solvedCount = useMemo(
+    () => Object.values(records).filter((r) => r.solved).length,
+    [records]
+  );
+  const totalScore = useMemo(
+    () => Object.values(records).reduce((sum, r) => sum + r.score, 0),
+    [records]
+  );
+
+  // Live timer while current puzzle is active
+  useEffect(() => {
+    if (isFinished) return;
+    const id = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activeIndex, isFinished]);
+
+  const switchPuzzle = (index: number) => {
+    setActiveIndex(index);
+    setSelectedLine(null);
+    setManualLine('');
+    setElapsedSec(0);
+    setHintsUsed(0);
+    setWrongLines([]);
+    setStatusMessage(null);
+    setCopiedShare(false);
+  };
+
+  const handleSelectLine = (lineNum: number) => {
+    if (isFinished) return;
+    setSelectedLine(lineNum);
+    setManualLine(String(lineNum));
+    setStatusMessage(null);
+  };
+
+  const handleGuess = () => {
+    if (isFinished) return;
+    const parsed = Number.parseInt(manualLine, 10);
+    const guessLine = selectedLine ?? (Number.isFinite(parsed) ? parsed : null);
+
+    if (!guessLine || guessLine < 1 || guessLine > lines.length) {
+      setStatusMessage({
+        tone: 'warn',
+        text: `Pick a line between 1 and ${lines.length} to investigate.`,
+      });
+      return;
+    }
+
+    if (guessLine === puzzle.bugLine) {
+      const score = computeScore({
+        solved: true,
+        elapsedSec,
+        hintsUsed,
+        wrongGuesses: wrongLines.length,
+      });
+      const rec: PuzzleRecord = {
+        solved: true,
+        gaveUp: false,
+        elapsedSec,
+        hintsUsed,
+        wrongGuesses: wrongLines.length,
+        score,
+      };
+      setRecords((prev) => ({ ...prev, [puzzle.id]: rec }));
+      setStatusMessage({
+        tone: 'success',
+        text: `Direct hit on line ${puzzle.bugLine}! Bug neutralized.`,
+      });
+      return;
+    }
+
+    const updatedWrong = wrongLines.includes(guessLine)
+      ? wrongLines
+      : [...wrongLines, guessLine];
+    setWrongLines(updatedWrong);
+    const distance = Math.abs(guessLine - puzzle.bugLine);
+    setStatusMessage({
+      tone: 'error',
+      text:
+        distance <= 2
+          ? `Line ${guessLine} is very warm — you're within 2 lines of the bug! (-50 pts)`
+          : `Line ${guessLine} looks clean. Keep scanning! (-50 pts)`,
+    });
+  };
+
+  const handleHint = () => {
+    if (isFinished) return;
+    if (hintsUsed >= puzzle.hints.length) return;
+    setHintsUsed((h) => h + 1);
+  };
+
+  const handleGiveUp = () => {
+    if (isFinished) return;
+    const rec: PuzzleRecord = {
+      solved: false,
+      gaveUp: true,
+      elapsedSec,
+      hintsUsed,
+      wrongGuesses: wrongLines.length,
+      score: 0,
+    };
+    setRecords((prev) => ({ ...prev, [puzzle.id]: rec }));
+    setSelectedLine(puzzle.bugLine);
+    setStatusMessage({
+      tone: 'warn',
+      text: `Bug revealed at line ${puzzle.bugLine}.`,
+    });
+  };
+
+  const handleRetryPuzzle = () => {
+    setRecords((prev) => {
+      const next = { ...prev };
+      delete next[puzzle.id];
+      return next;
+    });
+    setSelectedLine(null);
+    setManualLine('');
+    setElapsedSec(0);
+    setHintsUsed(0);
+    setWrongLines([]);
+    setStatusMessage(null);
+    setCopiedShare(false);
+  };
+
+  const handleCopyShare = async () => {
+    if (!currentRecord) return;
+    const text = buildShareText(puzzle, currentRecord, records);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 2200);
+    } catch {
+      setStatusMessage({ tone: 'warn', text: 'Clipboard unavailable — copy from the card.' });
+    }
+  };
+
+  const displayTime = currentRecord ? currentRecord.elapsedSec : elapsedSec;
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {/* Header */}
+      <header className="border-b border-[#252936] bg-[#0c0d10]/90 backdrop-blur-sm sticky top-0 z-20">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-md bg-amber-500/15 border border-amber-500/40 flex items-center justify-center font-mono text-amber-400 font-bold text-sm shrink-0">
+              {'!>'}
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold tracking-tight text-[#eef0f6] truncate">
+                Break My Repo
+              </h1>
+              <p className="text-[11px] font-mono text-[#8b92a8] hidden sm:block">
+                AST bug-hunting game · 0 uploads · 0 code execution
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 sm:gap-5 font-mono text-xs sm:text-sm shrink-0">
+            <div className="hidden md:flex items-center gap-1.5 text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 rounded-full px-2.5 py-1 text-[11px]">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              Local only
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-wider text-[#8b92a8]">Session</div>
+              <div className="text-[#eef0f6] font-semibold">
+                {solvedCount}/{PUZZLES.length} · <span className="text-amber-400">{totalScore}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+        {/* Intro Strip */}
+        <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-amber-400">
+              Case Files · 5 Built-in Puzzles
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#eef0f6]">
+              One realistic bug broke the tests. Spot the line.
+            </h2>
+            <p className="text-sm text-[#8b92a8]">
+              Tap or click any line in the code viewer to accuse it. Want to run this on your own JS/TS repo? Use the CLI: <code className="font-mono text-amber-300 bg-[#191c24] px-1.5 py-0.5 rounded border border-[#252936]">npx break-my-repo</code>.
+            </p>
+          </div>
+          <a
+            href="https://github.com/zoro-uchiha-007/break-my-repo"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-2 font-mono text-xs text-[#eef0f6] bg-[#13151b] hover:bg-[#191c24] border border-[#252936] hover:border-[#373d52] px-3.5 py-2 rounded-lg transition-colors self-start sm:self-auto"
+          >
+            GitHub CLI & Source →
+          </a>
+        </section>
+
+        {/* Puzzle Tabs */}
+        <nav
+          aria-label="Puzzle selector"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
+        >
+          {PUZZLES.map((p, idx) => {
+            const rec = records[p.id];
+            const active = idx === activeIndex;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => switchPuzzle(idx)}
+                className={`text-left rounded-lg border px-3 py-2.5 transition-all cursor-pointer ${
+                  active
+                    ? 'bg-[#191c24] border-amber-500/60 shadow-[0_0_0_1px_rgba(245,158,11,0.2)]'
+                    : 'bg-[#13151b] border-[#252936] hover:border-[#373d52]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#8b92a8]">
+                    #{idx + 1} · {p.difficulty}
+                  </span>
+                  {rec ? (
+                    <span
+                      className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${
+                        rec.solved
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-rose-500/15 text-rose-400'
+                      }`}
+                    >
+                      {rec.solved ? `${rec.score}` : 'MISS'}
+                    </span>
+                  ) : active ? (
+                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                  ) : null}
+                </div>
+                <div className="text-sm font-semibold text-[#eef0f6] truncate">
+                  {p.title}
+                </div>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Main Split Workspace */}
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6 items-start">
+          {/* Code Viewer Card */}
+          <section className="rounded-xl border border-[#252936] bg-[#13151b] overflow-hidden shadow-2xl shadow-black/40">
+            {/* Terminal File Header */}
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#191c24] border-b border-[#252936]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80 shrink-0" />
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 shrink-0" />
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 shrink-0" />
+                <span className="font-mono text-xs sm:text-sm text-[#eef0f6] truncate ml-1">
+                  {puzzle.file}
+                </span>
+              </div>
+              <div className="font-mono text-xs text-amber-400 shrink-0 tabular-nums">
+                ⏱ {formatTime(displayTime)}
+              </div>
+            </div>
+
+            {/* Failing Test Banner */}
+            <div className="px-4 py-3 bg-rose-500/[0.08] border-b border-rose-500/20 flex flex-col gap-1">
+              <div className="flex items-center gap-2 font-mono text-xs font-semibold text-rose-400">
+                <span>FAIL</span>
+                <span className="text-[#eef0f6]/90 font-normal truncate">{puzzle.failingTest}</span>
+              </div>
+              <p className="font-mono text-[11px] sm:text-xs text-rose-300/90 break-words">
+                {puzzle.failingOutput}
+              </p>
+            </div>
+
+            {/* Interactive Code Lines */}
+            <div className="code-scroll overflow-x-auto py-3">
+              <table className="w-full border-collapse font-mono text-[12px] sm:text-[13px] leading-6">
+                <tbody>
+                  {lines.map((lineText, idx) => {
+                    const lineNum = idx + 1;
+                    const isSelected = selectedLine === lineNum;
+                    const isWrong = wrongLines.includes(lineNum);
+                    const isBugReveal = isFinished && lineNum === puzzle.bugLine;
+
+                    let rowBg = 'hover:bg-white/[0.04]';
+                    let numColor = 'text-[#5c637a]';
+                    let marker = '';
+
+                    if (isBugReveal) {
+                      rowBg = currentRecord?.solved
+                        ? 'bg-emerald-500/15'
+                        : 'bg-amber-500/15';
+                      numColor = currentRecord?.solved ? 'text-emerald-400' : 'text-amber-400';
+                      marker = currentRecord?.solved ? '✓' : '!';
+                    } else if (isSelected) {
+                      rowBg = 'bg-amber-500/15 ring-1 ring-inset ring-amber-500/40';
+                      numColor = 'text-amber-400 font-bold';
+                      marker = '▸';
+                    } else if (isWrong) {
+                      rowBg = 'bg-rose-500/[0.07]';
+                      numColor = 'text-rose-400/80';
+                      marker = '×';
+                    }
+
+                    return (
+                      <tr
+                        key={lineNum}
+                        onClick={() => handleSelectLine(lineNum)}
+                        className={`transition-colors ${
+                          isFinished ? 'cursor-default' : 'cursor-pointer'
+                        } ${rowBg}`}
+                      >
+                        <td
+                          className={`select-none text-right pl-3 pr-2 w-12 align-top tabular-nums ${numColor}`}
+                        >
+                          {marker ? (
+                            <span className="inline-block w-3 mr-1 text-center">{marker}</span>
+                          ) : null}
+                          {lineNum}
+                        </td>
+                        <td className="pr-4 pl-2 whitespace-pre text-[#e2e6f2]">
+                          {lineText || ' '}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Diff Reveal after finish */}
+            {isFinished && (
+              <div className="border-t border-[#252936] bg-[#0f1116] px-4 py-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs uppercase tracking-wider text-amber-400 font-semibold">
+                    Diff Reveal · {puzzle.bugLabel}
+                  </span>
+                  <span className="font-mono text-xs text-[#8b92a8]">
+                    line {puzzle.bugLine}
+                  </span>
+                </div>
+                <div className="rounded-lg border border-[#252936] bg-[#0a0b0e] font-mono text-xs overflow-x-auto">
+                  <div className="px-3 py-1.5 bg-rose-500/12 text-rose-300 whitespace-pre">
+                    - {puzzle.brokenLine}
+                  </div>
+                  <div className="px-3 py-1.5 bg-emerald-500/12 text-emerald-300 whitespace-pre">
+                    + {puzzle.fixedLine}
+                  </div>
+                </div>
+                <p className="text-sm text-[#c7cddf] leading-relaxed">
+                  {puzzle.explanation}
+                </p>
+              </div>
+            )}
+          </section>
+
+          {/* Right Control Panel */}
+          <aside className="space-y-4">
+            {/* Investigation Brief */}
+            <div className="rounded-xl border border-[#252936] bg-[#13151b] p-4 space-y-4">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-amber-400">
+                    Incident #{activeIndex + 1}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#8b92a8]">
+                    {puzzle.difficulty}
+                  </span>
+                </div>
+                <h3 className="text-lg font-bold text-[#eef0f6]">{puzzle.title}</h3>
+                <p className="text-sm text-[#8b92a8] mt-1 leading-relaxed">
+                  {puzzle.summary}
+                </p>
+              </div>
+
+              {/* Action Controls */}
+              {!isFinished ? (
+                <div className="space-y-3 pt-2 border-t border-[#252936]">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="line-input" className="sr-only">
+                      Line number
+                    </label>
+                    <input
+                      id="line-input"
+                      type="number"
+                      min={1}
+                      max={lines.length}
+                      value={manualLine}
+                      onChange={(e) => {
+                        setManualLine(e.target.value);
+                        const n = Number.parseInt(e.target.value, 10);
+                        setSelectedLine(Number.isFinite(n) ? n : null);
+                      }}
+                      placeholder="Line #"
+                      className="w-24 font-mono text-sm bg-[#0c0d10] border border-[#252936] focus:border-amber-500/70 focus:outline-none rounded-lg px-3 py-2 text-[#eef0f6] tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleGuess}
+                      className="flex-1 bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-[#0c0d10] font-semibold text-sm rounded-lg px-4 py-2 transition-colors cursor-pointer"
+                    >
+                      {selectedLine ? `Accuse line ${selectedLine}` : 'Submit line'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleHint}
+                      disabled={hintsUsed >= puzzle.hints.length}
+                      className="font-mono text-xs bg-[#191c24] hover:bg-[#222633] disabled:opacity-40 disabled:cursor-not-allowed text-[#eef0f6] border border-[#252936] rounded-lg px-3 py-2 transition-colors cursor-pointer"
+                    >
+                      Hint ({hintsUsed}/{puzzle.hints.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleGiveUp}
+                      className="font-mono text-xs bg-[#191c24] hover:bg-rose-500/15 hover:text-rose-300 hover:border-rose-500/30 text-[#8b92a8] border border-[#252936] rounded-lg px-3 py-2 transition-colors cursor-pointer"
+                    >
+                      Reveal bug
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3 pt-2 border-t border-[#252936]">
+                  <div className="grid grid-cols-3 gap-2 text-center font-mono">
+                    <div className="rounded-lg bg-[#0c0d10] border border-[#252936] p-2">
+                      <div className="text-[10px] text-[#8b92a8] uppercase">Score</div>
+                      <div className="text-lg font-bold text-amber-400">
+                        {currentRecord?.score}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#0c0d10] border border-[#252936] p-2">
+                      <div className="text-[10px] text-[#8b92a8] uppercase">Time</div>
+                      <div className="text-lg font-bold text-[#eef0f6]">
+                        {formatTime(displayTime)}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#0c0d10] border border-[#252936] p-2">
+                      <div className="text-[10px] text-[#8b92a8] uppercase">Hints</div>
+                      <div className="text-lg font-bold text-[#eef0f6]">
+                        {currentRecord?.hintsUsed}/{puzzle.hints.length}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyShare}
+                    className="w-full bg-emerald-500 hover:bg-emerald-400 text-[#0c0d10] font-semibold text-sm rounded-lg px-4 py-2.5 transition-colors cursor-pointer"
+                  >
+                    {copiedShare ? '✓ Copied shareable score!' : 'Copy shareable score'}
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRetryPuzzle}
+                      className="font-mono text-xs bg-[#191c24] hover:bg-[#222633] text-[#eef0f6] border border-[#252936] rounded-lg px-3 py-2 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchPuzzle((activeIndex + 1) % PUZZLES.length)}
+                      className="font-mono text-xs bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 rounded-lg px-3 py-2 cursor-pointer"
+                    >
+                      Next puzzle →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Feedback Message */}
+              {statusMessage && (
+                <div
+                  className={`rounded-lg px-3 py-2.5 text-xs font-mono border ${
+                    statusMessage.tone === 'success'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      : statusMessage.tone === 'error'
+                        ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                        : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                  }`}
+                >
+                  {statusMessage.text}
+                </div>
+              )}
+            </div>
+
+            {/* Hints Card */}
+            <div className="rounded-xl border border-[#252936] bg-[#13151b] p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="font-mono text-xs uppercase tracking-wider text-[#8b92a8]">
+                  Hints (−150 pts each)
+                </h4>
+                <span className="font-mono text-xs text-amber-400">
+                  {hintsUsed}/{puzzle.hints.length}
+                </span>
+              </div>
+              {hintsUsed === 0 ? (
+                <p className="text-xs text-[#6f768c]">
+                  No hints revealed yet. Stuck? Click Hint for a nudge.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {puzzle.hints.slice(0, hintsUsed).map((hint, i) => (
+                    <li
+                      key={i}
+                      className="text-xs leading-relaxed text-[#d9deec] bg-[#0c0d10] border border-[#252936] rounded-lg px-3 py-2"
+                    >
+                      <span className="font-mono text-amber-400 mr-1.5">#{i + 1}</span>
+                      {hint}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Scoring Rules */}
+            <div className="rounded-xl border border-[#252936] bg-[#13151b]/70 p-4 text-[11px] font-mono text-[#8b92a8] space-y-1">
+              <div className="text-[#eef0f6] uppercase tracking-wider mb-1">Scoring</div>
+              <div>Start: 1000 pts · Time: −2 pts/sec (max −500)</div>
+              <div>Hint: −150 pts · Wrong guess: −50 pts</div>
+              <div>Minimum solve score: 50 pts</div>
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      <footer className="border-t border-[#252936] mt-10 py-6">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 font-mono text-xs text-[#8b92a8]">
+          <span>Break My Repo · All puzzles run purely as static text in your browser.</span>
+          <a
+            href="https://github.com/zoro-uchiha-007/break-my-repo"
+            target="_blank"
+            rel="noreferrer"
+            className="text-amber-400 hover:text-amber-300"
+          >
+            MIT License · zoro-uchiha-007/break-my-repo
+          </a>
+        </div>
+      </footer>
+    </div>
+  );
+}

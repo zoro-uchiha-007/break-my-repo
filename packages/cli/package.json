@@ -1,0 +1,41 @@
+{
+  "name": "break-my-repo",
+  "version": "0.1.0",
+  "description": "A game that plants one realistic bug in a temporary copy of your JS/TS repo and times how long you take to find it.",
+  "type": "module",
+  "bin": {
+    "break-my-repo": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli.js",
+    "test": "npm run build && node --test dist/**/*.test.js"
+  },
+  "dependencies": {
+    "typescript": "^5.7.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "cli",
+    "game",
+    "debugging",
+    "mutation-testing",
+    "typescript",
+    "javascript"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zoro-uchiha-007/break-my-repo.git"
+  }
+}

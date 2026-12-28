@@ -1,0 +1,10 @@
+{
+  "name": "sample-cart-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Small sample project used to test and demonstrate Break My Repo.",
+  "scripts": {
+    "test": "node --test src/cart.test.mjs"
+  }
+}

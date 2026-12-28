@@ -1,0 +1,11 @@
+{
+  "name": "break-my-repo-monorepo",
+  "private": true,
+  "description": "Break My Repo: CLI bug-hunting game and Next.js web demo",
+  "scripts": {
+    "build:cli": "npm --prefix packages/cli run build",
+    "test:cli": "npm --prefix packages/cli test",
+    "build:web": "npm --prefix apps/web run build",
+    "dev:web": "npm --prefix apps/web run dev"
+  }
+}
