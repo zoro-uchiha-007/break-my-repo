@@ -49,6 +49,27 @@ function formatTime(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+/**
+ * Safely renders inline backtick code spans as React <code> elements
+ * without ever using dangerouslySetInnerHTML.
+ */
+function renderInlineCode(text: string): React.ReactNode[] {
+  const parts = text.split(/(`[^`]+`)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+      return (
+        <code
+          key={i}
+          className="font-mono text-[0.9em] bg-[#191c24] text-amber-200 px-1.5 py-0.5 rounded border border-[#2d3344]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
 function computeScore(params: {
   solved: boolean;
   elapsedSec: number;
@@ -104,6 +125,7 @@ export default function BreakMyRepoGame() {
     text: string;
   } | null>(null);
   const [shakeTick, setShakeTick] = useState(0);
+  const [wrapCode, setWrapCode] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
@@ -524,10 +546,57 @@ export default function BreakMyRepoGame() {
               </div>
             </section>
 
-            {/* Puzzle Tabs */}
+            {/* Mobile Compact Puzzle Selector (<640px) — keeps code high above the fold */}
+            <div className="sm:hidden flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="Previous puzzle"
+                onClick={() => switchPuzzle((activeIndex - 1 + PUZZLES.length) % PUZZLES.length)}
+                className="min-h-[42px] w-11 rounded-xl border border-[#252936] bg-[#13151b] text-[#eef0f6] font-bold text-sm cursor-pointer shrink-0"
+              >
+                ‹
+              </button>
+              <label htmlFor="mobile-puzzle-select" className="sr-only">
+                Select puzzle
+              </label>
+              <select
+                id="mobile-puzzle-select"
+                value={usingCustom ? 'custom' : String(activeIndex)}
+                onChange={(e) => {
+                  if (e.target.value !== 'custom') {
+                    switchPuzzle(Number.parseInt(e.target.value, 10));
+                  }
+                }}
+                className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-[#252936] bg-[#13151b] px-3 text-sm font-semibold text-[#eef0f6] focus:border-emerald-500/60 focus:outline-none"
+              >
+                {usingCustom && (
+                  <option value="custom">Your code: {puzzle.beginnerTitle}</option>
+                )}
+                {PUZZLES.map((p, idx) => {
+                  const rec = records[p.id];
+                  const mark = rec ? (rec.solved ? ' ✓' : ' •') : '';
+                  const label = isBeginner ? p.beginnerTitle : p.title;
+                  return (
+                    <option key={p.id} value={String(idx)}>
+                      {idx + 1}. {label}{mark}
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                aria-label="Next puzzle"
+                onClick={() => switchPuzzle((activeIndex + 1) % PUZZLES.length)}
+                className="min-h-[42px] w-11 rounded-xl border border-[#252936] bg-[#13151b] text-[#eef0f6] font-bold text-sm cursor-pointer shrink-0"
+              >
+                ›
+              </button>
+            </div>
+
+            {/* Desktop/Tablet Puzzle Tabs (>=640px) */}
             <nav
               aria-label="Puzzle selector"
-              className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
+              className="hidden sm:grid sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
             >
               {PUZZLES.map((p, idx) => {
                 const rec = records[p.id];
@@ -611,19 +680,28 @@ export default function BreakMyRepoGame() {
                       {puzzle.file}
                     </span>
                   </div>
-                  {isBeginner ? (
-                    <span className="text-xs font-medium text-emerald-400 shrink-0">
-                      {isFinished
-                        ? currentRecord?.solved
-                          ? '✓ Solved'
-                          : 'Revealed'
-                        : '3. Tap any line'}
-                    </span>
-                  ) : (
-                    <div className="font-mono text-xs text-amber-400 shrink-0 tabular-nums">
-                      ⏱ {formatTime(displayTime)}
-                    </div>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setWrapCode((w) => !w)}
+                      className="text-[11px] font-mono px-2 py-1 rounded-md border border-[#2d3344] bg-[#13151b] text-[#a6adc4] hover:text-[#eef0f6] cursor-pointer"
+                    >
+                      {wrapCode ? 'Scroll' : 'Wrap'}
+                    </button>
+                    {isBeginner ? (
+                      <span className="text-xs font-medium text-emerald-400 shrink-0">
+                        {isFinished
+                          ? currentRecord?.solved
+                            ? '✓ Solved'
+                            : 'Revealed'
+                          : '3. Tap any line'}
+                      </span>
+                    ) : (
+                      <div className="font-mono text-xs text-amber-400 shrink-0 tabular-nums">
+                        ⏱ {formatTime(displayTime)}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Expert-only failing test banner */}
@@ -640,7 +718,12 @@ export default function BreakMyRepoGame() {
                 )}
 
                 {/* Interactive Code Lines (rendered safely as plain text nodes, never HTML) */}
-                <div className="code-scroll overflow-x-auto py-3">
+                {!wrapCode && (
+                  <div className="sm:hidden flex items-center justify-end px-3 pt-2 text-[11px] font-mono text-[#7f87a0]">
+                    Swipe → to see full lines
+                  </div>
+                )}
+                <div className={`code-scroll py-3 ${wrapCode ? 'overflow-x-hidden' : 'overflow-x-auto'}`}>
                   <table className="w-full border-collapse font-mono text-[12px] sm:text-[13px] leading-7">
                     <tbody>
                       {lines.map((lineText, idx) => {
@@ -686,7 +769,11 @@ export default function BreakMyRepoGame() {
                               ) : null}
                               {lineNum}
                             </td>
-                            <td className="pr-4 pl-2 whitespace-pre text-[#e2e6f2]">
+                            <td
+                              className={`pr-4 pl-2 text-[#e2e6f2] ${
+                                wrapCode ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+                              }`}
+                            >
                               {lineText || ' '}
                             </td>
                           </tr>
@@ -780,15 +867,33 @@ export default function BreakMyRepoGame() {
                           </span>
                         </div>
                         <div className="rounded-lg border border-[#252936] bg-[#0a0b0e] font-mono text-xs overflow-x-auto">
-                          <div className="px-3 py-1.5 bg-rose-500/12 text-rose-300 whitespace-pre">
-                            - {puzzle.brokenLine}
-                          </div>
-                          <div className="px-3 py-1.5 bg-emerald-500/12 text-emerald-300 whitespace-pre">
-                            + {puzzle.fixedLine}
-                          </div>
+                          {puzzle.removedLines && puzzle.removedLines.length > 0 ? (
+                            <>
+                              <div className="px-3 py-1 bg-[#13151b] text-[#8b92a8] text-[10px] uppercase tracking-wider border-b border-[#252936]">
+                                Deleted check (removed in broken copy)
+                              </div>
+                              {puzzle.removedLines.map((ln, idx) => (
+                                <div
+                                  key={idx}
+                                  className="px-3 py-1.5 bg-rose-500/12 text-rose-300 whitespace-pre"
+                                >
+                                  - {ln}
+                                </div>
+                              ))}
+                            </>
+                          ) : (
+                            <>
+                              <div className="px-3 py-1.5 bg-rose-500/12 text-rose-300 whitespace-pre">
+                                - {puzzle.brokenLine}
+                              </div>
+                              <div className="px-3 py-1.5 bg-emerald-500/12 text-emerald-300 whitespace-pre">
+                                + {puzzle.fixedLine}
+                              </div>
+                            </>
+                          )}
                         </div>
                         <p className="text-sm text-[#c7cddf] leading-relaxed">
-                          {puzzle.explanation}
+                          {renderInlineCode(puzzle.explanation)}
                         </p>
                       </>
                     )}
@@ -1031,7 +1136,7 @@ export default function BreakMyRepoGame() {
                           className="view-enter text-sm leading-relaxed text-[#e2e6f2] bg-[#0c0d10] border border-[#252936] rounded-xl px-3.5 py-2.5"
                         >
                           <span className="font-bold text-amber-400 mr-1.5">#{i + 1}</span>
-                          {hint}
+                          {isBeginner ? hint : renderInlineCode(hint)}
                         </li>
                       ))}
                     </ul>

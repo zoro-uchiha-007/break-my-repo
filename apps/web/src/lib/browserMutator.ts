@@ -13,6 +13,7 @@ interface Candidate {
   mutatedSource: string;
   originalLineText: string;
   mutatedLineText: string;
+  removedLines?: string[];
 }
 
 const FLIP_CONDITION_MAP = new Map<ts.SyntaxKind, string>([
@@ -110,7 +111,8 @@ function findCandidatesInFile(file: LoadedSourceFile): Candidate[] {
     bugType: BugType,
     description: string,
     mutatedSource: string,
-    posOverride?: number
+    posOverride?: number,
+    removedLines?: string[]
   ) => {
     if (mutatedSource === source) return;
     if (hasParseErrors(mutatedSource, file.path)) return;
@@ -126,8 +128,9 @@ function findCandidatesInFile(file: LoadedSourceFile): Candidate[] {
       functionName: getEnclosingFunctionName(node),
       originalSource: source,
       mutatedSource,
-      originalLineText: origLines[line - 1] ?? '',
-      mutatedLineText: mutLines[line - 1] ?? '// <-- line removed here',
+      originalLineText: removedLines ? removedLines.join('\n') : (origLines[line - 1] ?? ''),
+      mutatedLineText: removedLines ? '' : (mutLines[line - 1] ?? ''),
+      removedLines,
     });
   };
 
@@ -221,7 +224,17 @@ function findCandidatesInFile(file: LoadedSourceFile): Candidate[] {
       const leading = source.slice(node.getFullStart(), start);
       const nl = leading.match(/\r?\n[ \t]*$/);
       const rmStart = nl ? start - nl[0].length : start;
-      push(node, 'removed-check', 'Removed safety check (if ... return/throw)', replaceSpan(rmStart, end, ''));
+      const lineStart = source.lastIndexOf('\n', start - 1) + 1;
+      const removedBlockText = source.slice(lineStart, end).replace(/\r/g, '');
+      const removedLines = removedBlockText.split('\n');
+      push(
+        node,
+        'removed-check',
+        'Removed safety check (if ... return/throw)',
+        replaceSpan(rmStart, end, ''),
+        start,
+        removedLines
+      );
     }
 
     ts.forEachChild(node, visit);
@@ -377,8 +390,9 @@ export function plantBugInBrowser(scan: ScanResult): Puzzle {
     failingOutput: `Planted a ${chosen.bugLabel.toLowerCase()} inside ${chosen.file} — find the changed line!`,
     code: snippet.code,
     bugLine: snippet.shiftedBugLine,
-    fixedLine: chosen.originalLineText || '(original line)',
-    brokenLine: chosen.mutatedLineText || '// <-- removed here',
+    fixedLine: chosen.originalLineText,
+    brokenLine: chosen.mutatedLineText,
+    removedLines: chosen.removedLines,
     hints: [
       `Category: ${chosen.bugLabel} (${chosen.bugType})`,
       regionHint,

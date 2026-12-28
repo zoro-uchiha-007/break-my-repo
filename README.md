@@ -48,7 +48,9 @@ The CLI (`packages/cli`) plants **one realistic bug** in a temporary copy of you
 | `swapped-arguments` | `applyEntry(from, to, amt)` → `applyEntry(to, from, amt)` |
 | `removed-check` | Deletes a guard `if (...) return/throw ...;` |
 
-### Local Setup (not published to npm yet)
+### Local Setup (not published to npm)
+
+The CLI is not published to npm. Build and run it locally from this repository:
 
 ```bash
 npm --prefix packages/cli install
@@ -57,8 +59,6 @@ npm --prefix packages/cli run build
 # Run against the included sample app
 node packages/cli/dist/cli.js examples/sample-app
 ```
-
-When published in the future, it can be run directly with `npx break-my-repo [target-dir]`.
 
 ### Options
 

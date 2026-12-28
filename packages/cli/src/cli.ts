@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { formatUnifiedDiff } from './diff.js';
 import {
   calculateScore,
@@ -111,7 +112,8 @@ ${c.bold('break-my-repo')} v${VERSION}
 Plant one realistic bug in a temporary copy of your JS/TS repo and time how long you take to find it.
 
 ${c.bold('Usage:')}
-  npx break-my-repo [target-dir] [options]
+  node packages/cli/dist/cli.js [target-dir] [options]
+  (Not published to npm yet — run locally after building with "npm --prefix packages/cli run build".)
 
 ${c.bold('Options:')}
   --test <cmd>              Custom test command (default: "npm test")
@@ -416,9 +418,14 @@ async function main(): Promise<void> {
   }
 }
 
-const isDirectRun =
-  process.argv[1] &&
-  path.resolve(process.argv[1]).toLowerCase().includes('cli.js');
+const isDirectRun = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
 
 if (isDirectRun) {
   main().catch((err) => {

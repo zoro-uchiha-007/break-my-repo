@@ -35,6 +35,7 @@ export interface Puzzle {
   isCustom?: boolean;
   unverified?: boolean;
   skippedSummary?: string;
+  removedLines?: string[]; // For removed-check pure deletions (single or multi-line)
 }
 
 export const PUZZLES: Puzzle[] = [
@@ -47,7 +48,7 @@ export const PUZZLES: Puzzle[] = [
     bugLabel: 'Flipped condition',
     difficulty: 'Warmup',
     summary: 'Valid users are suddenly getting 401 Unauthorized, while expired tokens slip right through.',
-    failingTest: 'PASS? rejects expired session tokens & allows active ones',
+    failingTest: 'rejects expired session tokens & allows active ones',
     failingOutput: 'AssertionError: expected false to be true (active session rejected at verifySession)',
     bugLine: 15,
     fixedLine: '  if (now >= session.expiresAt) {',
