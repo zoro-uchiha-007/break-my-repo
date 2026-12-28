@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { buildUnifiedDiff } from './diff.js';
 import { calculateScore, getHint, isCorrectGuess, parseGuess } from './game.js';
 import { generateMutationsForProject, generateMutationsForSource } from './mutator.js';
@@ -181,7 +182,7 @@ test('mutator skips test/ and tests/ directories', () => {
 });
 
 test('packed tarball includes README/LICENSE and bin --version works when installed', () => {
-  const cliRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+  const cliRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const tmpInstall = fs.mkdtempSync(path.join(os.tmpdir(), 'bmr-pack-test-'));
   try {
     const packOut = execFileSync('npm', ['pack', '--pack-destination', tmpInstall], {

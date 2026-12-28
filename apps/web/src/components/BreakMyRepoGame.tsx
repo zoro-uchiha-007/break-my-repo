@@ -50,6 +50,60 @@ function formatTime(sec: number): string {
 }
 
 /**
+ * Returns accepted 1-indexed line numbers for a puzzle.
+ * For "removed-check" puzzles (where lines were deleted from the broken copy),
+ * the gap can sit on a blank line or at the end of a block, so accept the
+ * nearest non-blank line above, the nearest non-blank line below, and any
+ * blank lines between them (plus puzzle.bugLine itself).
+ */
+function getAcceptedLines(puzzle: Puzzle, lines: string[]): Set<number> {
+  if (puzzle.bugType !== 'removed-check') {
+    return new Set([puzzle.bugLine]);
+  }
+  const accepted = new Set<number>([puzzle.bugLine]);
+  const anchor = Math.min(Math.max(1, puzzle.bugLine), Math.max(1, lines.length));
+  accepted.add(anchor);
+
+  // If the anchor itself is non-blank, search upward from anchor - 1 and downward from anchor
+  // If blank, expand outward in both directions until hitting a non-blank line.
+  const isBlank = (lineNum: number) => (lines[lineNum - 1] ?? '').trim() === '';
+
+  let up = isBlank(anchor) ? anchor - 1 : anchor - 1;
+  while (up >= 1 && isBlank(up)) {
+    accepted.add(up);
+    up--;
+  }
+  if (up >= 1) {
+    accepted.add(up);
+  }
+
+  let down = isBlank(anchor) ? anchor + 1 : anchor;
+  if (!isBlank(anchor)) {
+    // Check if blank lines sit immediately below the anchor (gap after anchor)
+    if (anchor + 1 <= lines.length && isBlank(anchor + 1)) {
+      down = anchor + 1;
+      while (down <= lines.length && isBlank(down)) {
+        accepted.add(down);
+        down++;
+      }
+      if (down <= lines.length) {
+        accepted.add(down);
+      }
+    }
+  } else {
+    while (down <= lines.length && isBlank(down)) {
+      accepted.add(down);
+      down++;
+    }
+    if (down <= lines.length) {
+      accepted.add(down);
+    }
+  }
+
+  return accepted;
+}
+
+/**
  * Safely renders inline backtick code spans as React <code> elements
  * without ever using dangerouslySetInnerHTML.
  */
@@ -133,6 +187,7 @@ export default function BreakMyRepoGame() {
   const currentRecord = records[puzzle.id];
   const isFinished = Boolean(currentRecord);
   const lines = useMemo(() => puzzle.code.split('\n'), [puzzle.code]);
+  const acceptedLines = useMemo(() => getAcceptedLines(puzzle, lines), [puzzle, lines]);
 
   const solvedCount = useMemo(
     () => PUZZLES.filter((p) => records[p.id]?.solved).length,
@@ -218,7 +273,7 @@ export default function BreakMyRepoGame() {
       return;
     }
 
-    if (guessLine === puzzle.bugLine) {
+    if (acceptedLines.has(guessLine)) {
       const score = computeScore({
         solved: true,
         elapsedSec,
@@ -237,8 +292,8 @@ export default function BreakMyRepoGame() {
       setStatusMessage({
         tone: 'success',
         text: isBeginner
-          ? `You found it on line ${puzzle.bugLine}! Great spot.`
-          : `Direct hit on line ${puzzle.bugLine}! Bug neutralized.`,
+          ? `You found it near line ${puzzle.bugLine}! Great spot.`
+          : `Direct hit on line ${guessLine}! Bug neutralized.`,
       });
       return;
     }
@@ -774,7 +829,19 @@ export default function BreakMyRepoGame() {
                                 wrapCode ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
                               }`}
                             >
-                              {lineText || ' '}
+                              {isBugReveal && puzzle.bugType === 'removed-check' ? (
+                                <div className="space-y-1 py-0.5">
+                                  <div
+                                    data-testid="removed-check-gap"
+                                    className="rounded border border-dashed border-rose-400/70 bg-rose-500/12 px-2 py-0.5 text-[11px] font-mono text-rose-300"
+                                  >
+                                    ↳ Deleted check was right here
+                                  </div>
+                                  <div>{lineText || ' '}</div>
+                                </div>
+                              ) : (
+                                lineText || ' '
+                              )}
                             </td>
                           </tr>
                         );
