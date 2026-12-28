@@ -31,6 +31,10 @@ export interface Puzzle {
   whyItMatters: string;
   howToFix: string;
   aiPrompt: string;
+  // Optional metadata for client-side "Play Your Own Code" puzzles
+  isCustom?: boolean;
+  unverified?: boolean;
+  skippedSummary?: string;
 }
 
 export const PUZZLES: Puzzle[] = [

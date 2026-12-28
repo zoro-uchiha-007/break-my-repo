@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { PUZZLES, type Puzzle } from '@/data/puzzles';
+import OwnCodeUploader from './OwnCodeUploader';
 
 type GameMode = 'beginner' | 'expert';
+type ActiveView = 'game' | 'upload' | 'planting';
 
 interface PuzzleRecord {
   solved: boolean;
@@ -63,7 +65,8 @@ function computeScore(params: {
 function buildShareText(
   puzzle: Puzzle,
   record: PuzzleRecord,
-  allRecords: Record<string, PuzzleRecord>
+  allRecords: Record<string, PuzzleRecord>,
+  totalBuiltIn: number
 ): string {
   const completedCount = Object.values(allRecords).filter((r) => r.solved).length;
   const totalScore = Object.values(allRecords).reduce((sum, r) => sum + r.score, 0);
@@ -76,14 +79,18 @@ function buildShareText(
   return [
     `Break My Repo ${badge} — "${puzzle.title}"`,
     `Score: ${record.score} | Time: ${formatTime(record.elapsedSec)} | ${hintDots}`,
-    `Wrong guesses: ${record.wrongGuesses} | Progress: ${completedCount}/${PUZZLES.length} (${totalScore} pts)`,
+    `Wrong guesses: ${record.wrongGuesses} | Progress: ${completedCount}/${totalBuiltIn} (${totalScore} pts)`,
   ].join('\n');
 }
 
 export default function BreakMyRepoGame() {
   const [mode, setMode] = useState<GameMode>('beginner');
+  const [view, setView] = useState<ActiveView>('game');
   const [showWalkthrough, setShowWalkthrough] = useState(true);
   const [walkthroughStep, setWalkthroughStep] = useState(0);
+
+  const [customPuzzle, setCustomPuzzle] = useState<Puzzle | null>(null);
+  const [usingCustom, setUsingCustom] = useState(false);
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [selectedLine, setSelectedLine] = useState<number | null>(null);
@@ -96,20 +103,21 @@ export default function BreakMyRepoGame() {
     tone: 'neutral' | 'warn' | 'error' | 'success';
     text: string;
   } | null>(null);
+  const [shakeTick, setShakeTick] = useState(0);
   const [copiedShare, setCopiedShare] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
-  const puzzle = PUZZLES[activeIndex];
+  const puzzle = usingCustom && customPuzzle ? customPuzzle : PUZZLES[activeIndex];
   const currentRecord = records[puzzle.id];
   const isFinished = Boolean(currentRecord);
   const lines = useMemo(() => puzzle.code.split('\n'), [puzzle.code]);
 
   const solvedCount = useMemo(
-    () => Object.values(records).filter((r) => r.solved).length,
+    () => PUZZLES.filter((p) => records[p.id]?.solved).length,
     [records]
   );
   const totalScore = useMemo(
-    () => Object.values(records).reduce((sum, r) => sum + r.score, 0),
+    () => PUZZLES.reduce((sum, p) => sum + (records[p.id]?.score ?? 0), 0),
     [records]
   );
 
@@ -121,17 +129,16 @@ export default function BreakMyRepoGame() {
         'A blank spacing line that makes the code easier to read.'
       : null;
 
-  // Live timer runs ONLY in Expert mode (no timer pressure in Beginner mode!)
+  // Live timer runs ONLY in Expert mode while in the active game view
   useEffect(() => {
-    if (isBeginner || isFinished) return;
+    if (isBeginner || isFinished || view !== 'game') return;
     const id = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [activeIndex, isBeginner, isFinished]);
+  }, [activeIndex, isBeginner, isFinished, view, usingCustom]);
 
-  const switchPuzzle = (index: number) => {
-    setActiveIndex(index);
+  const resetRoundState = () => {
     setSelectedLine(null);
     setManualLine('');
     setElapsedSec(0);
@@ -142,6 +149,13 @@ export default function BreakMyRepoGame() {
     setCopiedPrompt(false);
   };
 
+  const switchPuzzle = (index: number) => {
+    setUsingCustom(false);
+    setActiveIndex(index);
+    setView('game');
+    resetRoundState();
+  };
+
   const handleModeSwitch = (nextMode: GameMode) => {
     setMode(nextMode);
     setStatusMessage(null);
@@ -150,6 +164,14 @@ export default function BreakMyRepoGame() {
     if (nextMode === 'beginner') {
       setShowWalkthrough(false);
     }
+  };
+
+  const handleCustomPuzzleReady = (nextPuzzle: Puzzle) => {
+    setCustomPuzzle(nextPuzzle);
+    setUsingCustom(true);
+    setView('game');
+    setShowWalkthrough(false);
+    resetRoundState();
   };
 
   const handleSelectLine = (lineNum: number) => {
@@ -203,6 +225,7 @@ export default function BreakMyRepoGame() {
       ? wrongLines
       : [...wrongLines, guessLine];
     setWrongLines(updatedWrong);
+    setShakeTick((t) => t + 1);
     const distance = Math.abs(guessLine - puzzle.bugLine);
     setStatusMessage({
       tone: 'error',
@@ -248,19 +271,12 @@ export default function BreakMyRepoGame() {
       delete next[puzzle.id];
       return next;
     });
-    setSelectedLine(null);
-    setManualLine('');
-    setElapsedSec(0);
-    setHintsUsed(0);
-    setWrongLines([]);
-    setStatusMessage(null);
-    setCopiedShare(false);
-    setCopiedPrompt(false);
+    resetRoundState();
   };
 
   const handleCopyShare = async () => {
     if (!currentRecord) return;
-    const text = buildShareText(puzzle, currentRecord, records);
+    const text = buildShareText(puzzle, currentRecord, records, PUZZLES.length);
     try {
       await navigator.clipboard.writeText(text);
       setCopiedShare(true);
@@ -296,12 +312,24 @@ export default function BreakMyRepoGame() {
                 Break My Repo
               </h1>
               <p className="text-[11px] text-[#8b92a8] hidden sm:block">
-                Spot the broken line · Zero uploads · Works in your browser
+                Spot the broken line · Zero uploads · Browser only
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setView(view === 'upload' ? 'game' : 'upload')}
+              className={`min-h-[38px] px-3 rounded-xl text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
+                view === 'upload'
+                  ? 'bg-cyan-500 text-[#0c0d10] border-cyan-400'
+                  : 'bg-[#13151b] hover:bg-[#191c24] text-cyan-300 border-cyan-500/35'
+              }`}
+            >
+              {view === 'upload' ? '← Puzzles' : 'Own code'}
+            </button>
+
             {/* Beginner / Expert Mode Switch */}
             <div
               role="group"
@@ -333,7 +361,7 @@ export default function BreakMyRepoGame() {
             </div>
 
             {!isBeginner && (
-              <div className="text-right font-mono text-xs pl-1">
+              <div className="hidden sm:block text-right font-mono text-xs pl-1">
                 <div className="text-[10px] uppercase tracking-wider text-[#8b92a8]">Session</div>
                 <div className="text-[#eef0f6] font-semibold">
                   {solvedCount}/{PUZZLES.length} · <span className="text-amber-400">{totalScore}</span>
@@ -345,641 +373,685 @@ export default function BreakMyRepoGame() {
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
-        {/* 3-Step Visual Walkthrough (Beginner Mode) */}
-        {isBeginner && showWalkthrough && (
+        {view === 'upload' ? (
+          <OwnCodeUploader
+            isBeginner={isBeginner}
+            onStartPlanting={() => setView('planting')}
+            onPuzzleReady={handleCustomPuzzleReady}
+            onCancel={() => setView('game')}
+          />
+        ) : view === 'planting' ? (
           <section
-            aria-label="How to play walkthrough"
-            className="rounded-2xl border border-emerald-500/30 bg-[#13151b] p-4 sm:p-6 space-y-4 shadow-xl shadow-black/30"
+            aria-label="Planting bug"
+            className="view-enter rounded-2xl border border-amber-500/35 bg-[#13151b] px-6 py-16 text-center space-y-4 shadow-2xl shadow-black/40"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                  Quick 3-step guide
-                </p>
-                <h2 className="text-xl sm:text-2xl font-bold text-[#eef0f6] mt-0.5">
-                  You don’t need to know code to play
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowWalkthrough(false)}
-                className="text-xs font-medium text-[#8b92a8] hover:text-[#eef0f6] px-2.5 py-1.5 rounded-lg border border-[#252936] cursor-pointer shrink-0"
-              >
-                Skip
-              </button>
+            <div className="planting-pulse mx-auto w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-3xl">
+              🪲
             </div>
+            <h2 className="text-2xl font-bold text-[#eef0f6]">Planting one realistic bug...</h2>
+            <p className="text-sm text-[#9aa2ba] max-w-md mx-auto">
+              Parsing your JavaScript/TypeScript right inside your browser. No files left your device.
+            </p>
+            <div className="mx-auto max-w-xs h-2 rounded-full bg-[#191c24] overflow-hidden">
+              <div className="planting-bar h-full rounded-full bg-amber-500" />
+            </div>
+          </section>
+        ) : (
+          <div className="view-enter space-y-5 sm:space-y-6">
+            {/* 3-Step Visual Walkthrough (Beginner Mode) */}
+            {isBeginner && showWalkthrough && (
+              <section
+                aria-label="How to play walkthrough"
+                className="view-enter rounded-2xl border border-emerald-500/30 bg-[#13151b] p-4 sm:p-6 space-y-4 shadow-xl shadow-black/30"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                      Quick 3-step guide
+                    </p>
+                    <h2 className="text-xl sm:text-2xl font-bold text-[#eef0f6] mt-0.5">
+                      You don’t need to know code to play
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowWalkthrough(false)}
+                    className="text-xs font-medium text-[#8b92a8] hover:text-[#eef0f6] px-2.5 py-1.5 rounded-lg border border-[#252936] cursor-pointer shrink-0"
+                  >
+                    Skip
+                  </button>
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {WALKTHROUGH_STEPS.map((item, idx) => {
-                const isActive = idx === walkthroughStep;
-                const badgeColor =
-                  item.accent === 'emerald'
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                    : item.accent === 'rose'
-                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
-                      : 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {WALKTHROUGH_STEPS.map((item, idx) => {
+                    const isActive = idx === walkthroughStep;
+                    const badgeColor =
+                      item.accent === 'emerald'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                        : item.accent === 'rose'
+                          ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                          : 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+                    return (
+                      <button
+                        key={item.step}
+                        type="button"
+                        onClick={() => setWalkthroughStep(idx)}
+                        className={`text-left rounded-xl border p-4 transition-all cursor-pointer ${
+                          isActive
+                            ? 'bg-[#191c24] border-emerald-500/50 ring-1 ring-emerald-500/20'
+                            : 'bg-[#0f1116] border-[#252936] opacity-85 hover:opacity-100'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 mb-2">
+                          <span
+                            className={`w-7 h-7 rounded-full border flex items-center justify-center font-bold text-sm shrink-0 ${badgeColor}`}
+                          >
+                            {item.icon}
+                          </span>
+                          <span className="text-xs font-semibold text-[#8b92a8]">{item.badge}</span>
+                        </div>
+                        <h3 className="text-base font-bold text-[#eef0f6]">{item.title}</h3>
+                        <p className="text-sm text-[#a6adc4] mt-1 leading-relaxed">{item.body}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div>
+                    {walkthroughStep > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setWalkthroughStep((s) => s - 1)}
+                        className="min-h-[44px] px-4 rounded-xl bg-[#191c24] border border-[#252936] text-sm font-semibold text-[#eef0f6] cursor-pointer"
+                      >
+                        Back
+                      </button>
+                    )}
+                  </div>
+                  {walkthroughStep < WALKTHROUGH_STEPS.length - 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setWalkthroughStep((s) => s + 1)}
+                      className="min-h-[44px] px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0c0d10] text-sm font-bold cursor-pointer"
+                    >
+                      Next step →
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowWalkthrough(false)}
+                      className="min-h-[44px] px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0c0d10] text-sm font-bold cursor-pointer"
+                    >
+                      Got it — start playing!
+                    </button>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Intro Strip */}
+            <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div className="space-y-1.5 max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-400">
+                    {isBeginner ? 'Beginner Mode · No timer · No penalties' : 'Expert Mode · 5 Case Files'}
+                  </p>
+                  {puzzle.unverified && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300">
+                      Not verified by tests
+                    </span>
+                  )}
+                  {isBeginner && !showWalkthrough && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalkthroughStep(0);
+                        setShowWalkthrough(true);
+                      }}
+                      className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 underline underline-offset-2 cursor-pointer"
+                    >
+                      How to play
+                    </button>
+                  )}
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#eef0f6]">
+                  {isBeginner ? puzzle.beginnerTitle : 'One realistic bug broke the tests. Spot the line.'}
+                </h2>
+                {puzzle.skippedSummary && (
+                  <p className="text-xs text-[#8b92a8]">{puzzle.skippedSummary}</p>
+                )}
+              </div>
+            </section>
+
+            {/* Puzzle Tabs */}
+            <nav
+              aria-label="Puzzle selector"
+              className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
+            >
+              {PUZZLES.map((p, idx) => {
+                const rec = records[p.id];
+                const active = !usingCustom && idx === activeIndex;
                 return (
                   <button
-                    key={item.step}
+                    key={p.id}
                     type="button"
-                    onClick={() => setWalkthroughStep(idx)}
-                    className={`text-left rounded-xl border p-4 transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-[#191c24] border-emerald-500/50 ring-1 ring-emerald-500/20'
-                        : 'bg-[#0f1116] border-[#252936] opacity-85 hover:opacity-100'
+                    onClick={() => switchPuzzle(idx)}
+                    className={`text-left rounded-xl border px-3.5 py-3 transition-all cursor-pointer min-h-[58px] ${
+                      active
+                        ? isBeginner
+                          ? 'bg-[#191c24] border-emerald-500/60 shadow-[0_0_0_1px_rgba(16,185,129,0.2)]'
+                          : 'bg-[#191c24] border-amber-500/60 shadow-[0_0_0_1px_rgba(245,158,11,0.2)]'
+                        : 'bg-[#13151b] border-[#252936] hover:border-[#373d52]'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 mb-2">
-                      <span
-                        className={`w-7 h-7 rounded-full border flex items-center justify-center font-bold text-sm shrink-0 ${badgeColor}`}
-                      >
-                        {item.icon}
+                    <div className="flex items-center justify-between gap-2 mb-0.5">
+                      <span className="text-[11px] font-semibold text-[#8b92a8]">
+                        Puzzle {idx + 1}
+                        {!isBeginner ? ` · ${p.difficulty}` : ''}
                       </span>
-                      <span className="text-xs font-semibold text-[#8b92a8]">{item.badge}</span>
+                      {rec ? (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            rec.solved
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'bg-amber-500/15 text-amber-300'
+                          }`}
+                        >
+                          {isBeginner ? (rec.solved ? 'Done' : 'Seen') : rec.solved ? `${rec.score}` : 'MISS'}
+                        </span>
+                      ) : null}
                     </div>
-                    <h3 className="text-base font-bold text-[#eef0f6]">{item.title}</h3>
-                    <p className="text-sm text-[#a6adc4] mt-1 leading-relaxed">{item.body}</p>
+                    <div className="text-sm font-semibold text-[#eef0f6] truncate">
+                      {isBeginner ? p.beginnerTitle : p.title}
+                    </div>
                   </button>
                 );
               })}
-            </div>
+            </nav>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-2">
-                {walkthroughStep > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setWalkthroughStep((s) => s - 1)}
-                    className="min-h-[44px] px-4 rounded-xl bg-[#191c24] border border-[#252936] text-sm font-semibold text-[#eef0f6] cursor-pointer"
-                  >
-                    Back
-                  </button>
-                )}
-              </div>
-              {walkthroughStep < WALKTHROUGH_STEPS.length - 1 ? (
-                <button
-                  type="button"
-                  onClick={() => setWalkthroughStep((s) => s + 1)}
-                  className="min-h-[44px] px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0c0d10] text-sm font-bold cursor-pointer"
-                >
-                  Next step →
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowWalkthrough(false)}
-                  className="min-h-[44px] px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0c0d10] text-sm font-bold cursor-pointer"
-                >
-                  Got it — start playing!
-                </button>
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* Intro Strip */}
-        <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          <div className="space-y-1 max-w-2xl">
-            <div className="flex items-center gap-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-400">
-                {isBeginner ? 'Beginner Mode · No timer · No penalties' : 'Expert Mode · 5 Case Files'}
-              </p>
-              {isBeginner && !showWalkthrough && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWalkthroughStep(0);
-                    setShowWalkthrough(true);
-                  }}
-                  className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 underline underline-offset-2 cursor-pointer"
-                >
-                  How to play
-                </button>
-              )}
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#eef0f6]">
-              {isBeginner ? puzzle.beginnerTitle : 'One realistic bug broke the tests. Spot the line.'}
-            </h2>
-            {!isBeginner && (
-              <p className="text-sm text-[#8b92a8]">
-                Click any line in the code viewer to accuse it. Want to run this on your own repo? Check the CLI in the README.
-              </p>
+            {/* Beginner Story Cards */}
+            {isBeginner && (
+              <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] p-4">
+                  <div className="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">
+                    1. What the app should do
+                  </div>
+                  <p className="text-sm sm:text-base text-[#eef0f6] leading-relaxed">
+                    {puzzle.shouldDo}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/[0.06] p-4">
+                  <div className="text-xs font-bold uppercase tracking-wider text-rose-400 mb-1">
+                    2. What’s going wrong
+                  </div>
+                  <p className="text-sm sm:text-base text-[#eef0f6] leading-relaxed">
+                    {puzzle.goingWrong}
+                  </p>
+                </div>
+              </section>
             )}
-          </div>
-        </section>
 
-        {/* Puzzle Tabs */}
-        <nav
-          aria-label="Puzzle selector"
-          className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
-        >
-          {PUZZLES.map((p, idx) => {
-            const rec = records[p.id];
-            const active = idx === activeIndex;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => switchPuzzle(idx)}
-                className={`text-left rounded-xl border px-3.5 py-3 transition-all cursor-pointer min-h-[58px] ${
-                  active
-                    ? isBeginner
-                      ? 'bg-[#191c24] border-emerald-500/60 shadow-[0_0_0_1px_rgba(16,185,129,0.2)]'
-                      : 'bg-[#191c24] border-amber-500/60 shadow-[0_0_0_1px_rgba(245,158,11,0.2)]'
-                    : 'bg-[#13151b] border-[#252936] hover:border-[#373d52]'
+            {/* Main Split Workspace */}
+            <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-5 items-start">
+              {/* Code Viewer Card */}
+              <section
+                key={puzzle.id}
+                className={`view-enter rounded-2xl border bg-[#13151b] overflow-hidden shadow-2xl shadow-black/40 ${
+                  currentRecord?.solved ? 'celebrate-card border-emerald-500/50' : 'border-[#252936]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-0.5">
-                  <span className="text-[11px] font-semibold text-[#8b92a8]">
-                    Puzzle {idx + 1}
-                    {!isBeginner ? ` · ${p.difficulty}` : ''}
-                  </span>
-                  {rec ? (
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                        rec.solved
-                          ? 'bg-emerald-500/15 text-emerald-400'
-                          : 'bg-amber-500/15 text-amber-300'
-                      }`}
-                    >
-                      {isBeginner ? (rec.solved ? 'Done' : 'Seen') : rec.solved ? `${rec.score}` : 'MISS'}
+                {/* File Header */}
+                <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#191c24] border-b border-[#252936]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80 shrink-0" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 shrink-0" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 shrink-0" />
+                    <span className="font-mono text-xs sm:text-sm text-[#eef0f6] truncate ml-1">
+                      {puzzle.file}
                     </span>
-                  ) : null}
-                </div>
-                <div className="text-sm font-semibold text-[#eef0f6] truncate">
-                  {isBeginner ? p.beginnerTitle : p.title}
-                </div>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Beginner Story Cards (What it should do / What's going wrong) */}
-        {isBeginner && (
-          <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] p-4">
-              <div className="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">
-                1. What the app should do
-              </div>
-              <p className="text-sm sm:text-base text-[#eef0f6] leading-relaxed">
-                {puzzle.shouldDo}
-              </p>
-            </div>
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/[0.06] p-4">
-              <div className="text-xs font-bold uppercase tracking-wider text-rose-400 mb-1">
-                2. What’s going wrong
-              </div>
-              <p className="text-sm sm:text-base text-[#eef0f6] leading-relaxed">
-                {puzzle.goingWrong}
-              </p>
-            </div>
-          </section>
-        )}
-
-        {/* Main Split Workspace */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-5 items-start">
-          {/* Code Viewer Card */}
-          <section className="rounded-2xl border border-[#252936] bg-[#13151b] overflow-hidden shadow-2xl shadow-black/40">
-            {/* File Header */}
-            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#191c24] border-b border-[#252936]">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80 shrink-0" />
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 shrink-0" />
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 shrink-0" />
-                <span className="font-mono text-xs sm:text-sm text-[#eef0f6] truncate ml-1">
-                  {puzzle.file}
-                </span>
-              </div>
-              {isBeginner ? (
-                <span className="text-xs font-medium text-emerald-400 shrink-0">
-                  3. Tap any line
-                </span>
-              ) : (
-                <div className="font-mono text-xs text-amber-400 shrink-0 tabular-nums">
-                  ⏱ {formatTime(displayTime)}
-                </div>
-              )}
-            </div>
-
-            {/* Expert-only technical failing test banner */}
-            {!isBeginner && (
-              <div className="px-4 py-3 bg-rose-500/[0.08] border-b border-rose-500/20 flex flex-col gap-1">
-                <div className="flex items-center gap-2 font-mono text-xs font-semibold text-rose-400">
-                  <span>FAIL</span>
-                  <span className="text-[#eef0f6]/90 font-normal truncate">{puzzle.failingTest}</span>
-                </div>
-                <p className="font-mono text-[11px] sm:text-xs text-rose-300/90 break-words">
-                  {puzzle.failingOutput}
-                </p>
-              </div>
-            )}
-
-            {/* Interactive Code Lines */}
-            <div className="code-scroll overflow-x-auto py-3">
-              <table className="w-full border-collapse font-mono text-[12px] sm:text-[13px] leading-7">
-                <tbody>
-                  {lines.map((lineText, idx) => {
-                    const lineNum = idx + 1;
-                    const isSelected = selectedLine === lineNum;
-                    const isWrong = wrongLines.includes(lineNum);
-                    const isBugReveal = isFinished && lineNum === puzzle.bugLine;
-
-                    let rowBg = 'hover:bg-white/[0.05]';
-                    let numColor = 'text-[#6c7490]';
-                    let marker = '';
-
-                    if (isBugReveal) {
-                      rowBg = currentRecord?.solved
-                        ? 'bg-emerald-500/15'
-                        : 'bg-amber-500/15';
-                      numColor = currentRecord?.solved ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold';
-                      marker = currentRecord?.solved ? '✓' : '!';
-                    } else if (isSelected) {
-                      rowBg = 'bg-amber-500/15 ring-1 ring-inset ring-amber-500/40';
-                      numColor = 'text-amber-400 font-bold';
-                      marker = '▸';
-                    } else if (isWrong) {
-                      rowBg = 'bg-rose-500/[0.07]';
-                      numColor = 'text-rose-400/80';
-                      marker = '×';
-                    }
-
-                    return (
-                      <tr
-                        key={lineNum}
-                        data-line={lineNum}
-                        onClick={() => handleSelectLine(lineNum)}
-                        className={`transition-colors ${
-                          isFinished ? 'cursor-default' : 'cursor-pointer'
-                        } ${rowBg}`}
-                      >
-                        <td
-                          className={`select-none text-right pl-3 pr-2 w-12 align-top tabular-nums ${numColor}`}
-                        >
-                          {marker ? (
-                            <span className="inline-block w-3 mr-1 text-center">{marker}</span>
-                          ) : null}
-                          {lineNum}
-                        </td>
-                        <td className="pr-4 pl-2 whitespace-pre text-[#e2e6f2]">
-                          {lineText || ' '}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Plain-English Line Explainer (Beginner Mode, before finish) */}
-            {isBeginner && !isFinished && (
-              <div className="border-t border-[#252936] bg-[#0f1116] px-4 py-4">
-                {selectedLine !== null ? (
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                          Line {selectedLine} in plain English
-                        </span>
-                        <p className="text-sm sm:text-base text-[#eef0f6] mt-1 leading-relaxed">
-                          {tappedLineMeaning}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleGuess}
-                      className="w-full min-h-[48px] bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-[#0c0d10] font-bold text-base rounded-xl px-4 py-3 transition-colors cursor-pointer"
-                    >
-                      This line looks broken!
-                    </button>
                   </div>
-                ) : (
-                  <p className="text-sm text-[#9aa2ba]">
-                    Tap any line of code above to see what it does in plain English — no penalty for exploring!
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* End-of-Round Breakdown */}
-            {isFinished && (
-              <div className="border-t border-[#252936] bg-[#0f1116] px-4 py-5 space-y-4">
-                {isBeginner ? (
-                  <>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                        Simple breakdown · Line {puzzle.bugLine}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3.5">
-                        <div className="text-xs font-bold text-rose-400 mb-1">What broke</div>
-                        <p className="text-sm text-[#eef0f6] leading-relaxed">{puzzle.whatBroke}</p>
-                      </div>
-                      <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3.5">
-                        <div className="text-xs font-bold text-amber-400 mb-1">Why it matters</div>
-                        <p className="text-sm text-[#eef0f6] leading-relaxed">{puzzle.whyItMatters}</p>
-                      </div>
-                      <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3.5">
-                        <div className="text-xs font-bold text-emerald-400 mb-1">How to fix it</div>
-                        <p className="text-sm text-[#eef0f6] leading-relaxed">{puzzle.howToFix}</p>
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-[#252936] bg-[#0a0b0e] p-4 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-bold uppercase tracking-wider text-cyan-400">
-                          Prompt to ask your AI coding tool
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleCopyAiPrompt}
-                          className="min-h-[38px] px-3.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold cursor-pointer"
-                        >
-                          {copiedPrompt ? '✓ Copied prompt!' : 'Copy AI prompt'}
-                        </button>
-                      </div>
-                      <p className="text-sm text-[#d9deec] leading-relaxed select-all">
-                        {puzzle.aiPrompt}
-                      </p>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs uppercase tracking-wider text-amber-400 font-semibold">
-                        Diff Reveal · {puzzle.bugLabel}
-                      </span>
-                      <span className="font-mono text-xs text-[#8b92a8]">
-                        line {puzzle.bugLine}
-                      </span>
-                    </div>
-                    <div className="rounded-lg border border-[#252936] bg-[#0a0b0e] font-mono text-xs overflow-x-auto">
-                      <div className="px-3 py-1.5 bg-rose-500/12 text-rose-300 whitespace-pre">
-                        - {puzzle.brokenLine}
-                      </div>
-                      <div className="px-3 py-1.5 bg-emerald-500/12 text-emerald-300 whitespace-pre">
-                        + {puzzle.fixedLine}
-                      </div>
-                    </div>
-                    <p className="text-sm text-[#c7cddf] leading-relaxed">
-                      {puzzle.explanation}
-                    </p>
-                  </>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* Right Control Panel */}
-          <aside className="space-y-4">
-            <div className="rounded-2xl border border-[#252936] bg-[#13151b] p-4 sm:p-5 space-y-4">
-              {isBeginner ? (
-                <>
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                      Puzzle {activeIndex + 1} of {PUZZLES.length}
-                    </p>
-                    <h3 className="text-lg font-bold text-[#eef0f6] mt-0.5">
-                      {puzzle.beginnerTitle}
-                    </h3>
-                    <p className="text-sm text-[#9aa2ba] mt-1">
-                      Take your time. Tap lines to read them, ask for hints, or reveal the answer anytime.
-                    </p>
-                  </div>
-
-                  {!isFinished ? (
-                    <div className="space-y-3 pt-2 border-t border-[#252936]">
-                      <button
-                        type="button"
-                        onClick={handleGuess}
-                        disabled={selectedLine === null}
-                        className="w-full min-h-[50px] bg-amber-500 hover:bg-amber-400 disabled:opacity-45 disabled:cursor-not-allowed text-[#0c0d10] font-bold text-base rounded-xl px-4 py-3 transition-colors cursor-pointer"
-                      >
-                        {selectedLine !== null
-                          ? `Pick line ${selectedLine} as the bug`
-                          : 'Tap a line first'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleHint}
-                        disabled={hintsUsed >= activeHints.length}
-                        className="w-full min-h-[48px] bg-[#191c24] hover:bg-[#222633] disabled:opacity-40 disabled:cursor-not-allowed text-[#eef0f6] border border-[#252936] font-semibold text-sm rounded-xl px-4 py-3 transition-colors cursor-pointer"
-                      >
-                        {hintsUsed >= activeHints.length
-                          ? 'All hints shown'
-                          : `Need a hint? (${hintsUsed}/${activeHints.length})`}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleGiveUp}
-                        className="w-full min-h-[46px] bg-transparent hover:bg-rose-500/10 text-[#a6adc4] hover:text-rose-300 border border-[#252936] hover:border-rose-500/30 font-semibold text-sm rounded-xl px-4 py-2.5 transition-colors cursor-pointer"
-                      >
-                        Show me the answer
-                      </button>
-                    </div>
+                  {isBeginner ? (
+                    <span className="text-xs font-medium text-emerald-400 shrink-0">
+                      3. Tap any line
+                    </span>
                   ) : (
-                    <div className="space-y-3 pt-2 border-t border-[#252936]">
-                      <button
-                        type="button"
-                        onClick={() => switchPuzzle((activeIndex + 1) % PUZZLES.length)}
-                        className="w-full min-h-[50px] bg-emerald-500 hover:bg-emerald-400 text-[#0c0d10] font-bold text-base rounded-xl px-4 py-3 cursor-pointer"
-                      >
-                        Next puzzle →
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleRetryPuzzle}
-                        className="w-full min-h-[46px] bg-[#191c24] hover:bg-[#222633] text-[#eef0f6] border border-[#252936] font-semibold text-sm rounded-xl px-4 py-2.5 cursor-pointer"
-                      >
-                        Try this puzzle again
-                      </button>
+                    <div className="font-mono text-xs text-amber-400 shrink-0 tabular-nums">
+                      ⏱ {formatTime(displayTime)}
                     </div>
                   )}
-                </>
-              ) : (
-                <>
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="font-mono text-[11px] uppercase tracking-wider text-amber-400">
-                        Incident #{activeIndex + 1}
-                      </span>
-                      <span className="font-mono text-[11px] text-[#8b92a8]">
-                        {puzzle.difficulty}
-                      </span>
+                </div>
+
+                {/* Expert-only failing test banner */}
+                {!isBeginner && (
+                  <div className="px-4 py-3 bg-rose-500/[0.08] border-b border-rose-500/20 flex flex-col gap-1">
+                    <div className="flex items-center gap-2 font-mono text-xs font-semibold text-rose-400">
+                      <span>{puzzle.unverified ? 'CUSTOM' : 'FAIL'}</span>
+                      <span className="text-[#eef0f6]/90 font-normal truncate">{puzzle.failingTest}</span>
                     </div>
-                    <h3 className="text-lg font-bold text-[#eef0f6]">{puzzle.title}</h3>
-                    <p className="text-sm text-[#8b92a8] mt-1 leading-relaxed">
-                      {puzzle.summary}
+                    <p className="font-mono text-[11px] sm:text-xs text-rose-300/90 break-words">
+                      {puzzle.failingOutput}
                     </p>
                   </div>
+                )}
 
-                  {!isFinished ? (
-                    <div className="space-y-3 pt-2 border-t border-[#252936]">
-                      <div className="flex items-center gap-2">
-                        <label htmlFor="line-input" className="sr-only">
-                          Line number
-                        </label>
-                        <input
-                          id="line-input"
-                          type="number"
-                          min={1}
-                          max={lines.length}
-                          value={manualLine}
-                          onChange={(e) => {
-                            setManualLine(e.target.value);
-                            const n = Number.parseInt(e.target.value, 10);
-                            setSelectedLine(Number.isFinite(n) ? n : null);
-                          }}
-                          placeholder="Line #"
-                          className="w-24 font-mono text-sm bg-[#0c0d10] border border-[#252936] focus:border-amber-500/70 focus:outline-none rounded-lg px-3 py-2.5 text-[#eef0f6] tabular-nums min-h-[44px]"
-                        />
+                {/* Interactive Code Lines (rendered safely as plain text nodes, never HTML) */}
+                <div className="code-scroll overflow-x-auto py-3">
+                  <table className="w-full border-collapse font-mono text-[12px] sm:text-[13px] leading-7">
+                    <tbody>
+                      {lines.map((lineText, idx) => {
+                        const lineNum = idx + 1;
+                        const isSelected = selectedLine === lineNum;
+                        const isWrong = wrongLines.includes(lineNum);
+                        const isBugReveal = isFinished && lineNum === puzzle.bugLine;
+
+                        let rowBg = 'hover:bg-white/[0.05]';
+                        let numColor = 'text-[#6c7490]';
+                        let marker = '';
+
+                        if (isBugReveal) {
+                          rowBg = currentRecord?.solved
+                            ? 'bg-emerald-500/15'
+                            : 'bg-amber-500/15';
+                          numColor = currentRecord?.solved ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold';
+                          marker = currentRecord?.solved ? '✓' : '!';
+                        } else if (isSelected) {
+                          rowBg = 'bg-amber-500/15 ring-1 ring-inset ring-amber-500/40';
+                          numColor = 'text-amber-400 font-bold';
+                          marker = '▸';
+                        } else if (isWrong) {
+                          rowBg = 'bg-rose-500/[0.07]';
+                          numColor = 'text-rose-400/80';
+                          marker = '×';
+                        }
+
+                        return (
+                          <tr
+                            key={lineNum}
+                            data-line={lineNum}
+                            onClick={() => handleSelectLine(lineNum)}
+                            className={`transition-colors ${
+                              isFinished ? 'cursor-default' : 'cursor-pointer'
+                            } ${rowBg}`}
+                          >
+                            <td
+                              className={`select-none text-right pl-3 pr-2 w-12 align-top tabular-nums ${numColor}`}
+                            >
+                              {marker ? (
+                                <span className="inline-block w-3 mr-1 text-center">{marker}</span>
+                              ) : null}
+                              {lineNum}
+                            </td>
+                            <td className="pr-4 pl-2 whitespace-pre text-[#e2e6f2]">
+                              {lineText || ' '}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Plain-English Line Explainer (Beginner Mode, before finish) */}
+                {isBeginner && !isFinished && (
+                  <div className="border-t border-[#252936] bg-[#0f1116] px-4 py-4">
+                    {selectedLine !== null ? (
+                      <div className="space-y-3">
+                        <div>
+                          <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                            Line {selectedLine} in plain English
+                          </span>
+                          <p className="text-sm sm:text-base text-[#eef0f6] mt-1 leading-relaxed">
+                            {tappedLineMeaning}
+                          </p>
+                        </div>
                         <button
                           type="button"
                           onClick={handleGuess}
-                          className="flex-1 min-h-[44px] bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-[#0c0d10] font-semibold text-sm rounded-lg px-4 py-2 transition-colors cursor-pointer"
+                          className="w-full min-h-[48px] bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-[#0c0d10] font-bold text-base rounded-xl px-4 py-3 transition-colors cursor-pointer"
                         >
-                          {selectedLine ? `Accuse line ${selectedLine}` : 'Submit line'}
+                          This line looks broken!
                         </button>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-[#9aa2ba]">
+                        Tap any line of code above to see what it does in plain English — no penalty for exploring!
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* End-of-Round Breakdown */}
+                {isFinished && (
+                  <div className="view-enter border-t border-[#252936] bg-[#0f1116] px-4 py-5 space-y-4">
+                    {currentRecord?.solved && (
+                      <div className="celebrate-pop inline-flex items-center gap-2 rounded-full bg-emerald-500/15 border border-emerald-500/40 px-3.5 py-1 text-xs font-bold text-emerald-300">
+                        <span aria-hidden="true">🎉</span> Bug spotted on line {puzzle.bugLine}!
+                      </div>
+                    )}
+
+                    {isBeginner ? (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3.5">
+                            <div className="text-xs font-bold text-rose-400 mb-1">What broke</div>
+                            <p className="text-sm text-[#eef0f6] leading-relaxed">{puzzle.whatBroke}</p>
+                          </div>
+                          <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3.5">
+                            <div className="text-xs font-bold text-amber-400 mb-1">Why it matters</div>
+                            <p className="text-sm text-[#eef0f6] leading-relaxed">{puzzle.whyItMatters}</p>
+                          </div>
+                          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3.5">
+                            <div className="text-xs font-bold text-emerald-400 mb-1">How to fix it</div>
+                            <p className="text-sm text-[#eef0f6] leading-relaxed">{puzzle.howToFix}</p>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-[#252936] bg-[#0a0b0e] p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold uppercase tracking-wider text-cyan-400">
+                              Prompt to ask your AI coding tool
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleCopyAiPrompt}
+                              className="min-h-[38px] px-3.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold cursor-pointer"
+                            >
+                              {copiedPrompt ? '✓ Copied prompt!' : 'Copy AI prompt'}
+                            </button>
+                          </div>
+                          <p className="text-sm text-[#d9deec] leading-relaxed select-all">
+                            {puzzle.aiPrompt}
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-xs uppercase tracking-wider text-amber-400 font-semibold">
+                            Diff Reveal · {puzzle.bugLabel}
+                          </span>
+                          <span className="font-mono text-xs text-[#8b92a8]">
+                            line {puzzle.bugLine}
+                          </span>
+                        </div>
+                        <div className="rounded-lg border border-[#252936] bg-[#0a0b0e] font-mono text-xs overflow-x-auto">
+                          <div className="px-3 py-1.5 bg-rose-500/12 text-rose-300 whitespace-pre">
+                            - {puzzle.brokenLine}
+                          </div>
+                          <div className="px-3 py-1.5 bg-emerald-500/12 text-emerald-300 whitespace-pre">
+                            + {puzzle.fixedLine}
+                          </div>
+                        </div>
+                        <p className="text-sm text-[#c7cddf] leading-relaxed">
+                          {puzzle.explanation}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              {/* Right Control Panel */}
+              <aside className="space-y-4">
+                <div className="rounded-2xl border border-[#252936] bg-[#13151b] p-4 sm:p-5 space-y-4">
+                  {isBeginner ? (
+                    <>
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                          {usingCustom
+                            ? 'Your own code'
+                            : `Puzzle ${activeIndex + 1} of ${PUZZLES.length}`}
+                        </p>
+                        <h3 className="text-lg font-bold text-[#eef0f6] mt-0.5">
+                          {puzzle.beginnerTitle}
+                        </h3>
+                        <p className="text-sm text-[#9aa2ba] mt-1">
+                          Take your time. Tap lines to read them, ask for hints, or reveal the answer anytime.
+                        </p>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={handleHint}
-                          disabled={hintsUsed >= activeHints.length}
-                          className="min-h-[44px] font-mono text-xs bg-[#191c24] hover:bg-[#222633] disabled:opacity-40 disabled:cursor-not-allowed text-[#eef0f6] border border-[#252936] rounded-lg px-3 py-2 transition-colors cursor-pointer"
-                        >
-                          Hint ({hintsUsed}/{activeHints.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleGiveUp}
-                          className="min-h-[44px] font-mono text-xs bg-[#191c24] hover:bg-rose-500/15 hover:text-rose-300 hover:border-rose-500/30 text-[#8b92a8] border border-[#252936] rounded-lg px-3 py-2 transition-colors cursor-pointer"
-                        >
-                          Show me the answer
-                        </button>
-                      </div>
-                    </div>
+                      {!isFinished ? (
+                        <div className="space-y-3 pt-2 border-t border-[#252936]">
+                          <button
+                            type="button"
+                            onClick={handleGuess}
+                            disabled={selectedLine === null}
+                            className="w-full min-h-[50px] bg-amber-500 hover:bg-amber-400 disabled:opacity-45 disabled:cursor-not-allowed text-[#0c0d10] font-bold text-base rounded-xl px-4 py-3 transition-colors cursor-pointer"
+                          >
+                            {selectedLine !== null
+                              ? `Pick line ${selectedLine} as the bug`
+                              : 'Tap a line first'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleHint}
+                            disabled={hintsUsed >= activeHints.length}
+                            className="w-full min-h-[48px] bg-[#191c24] hover:bg-[#222633] disabled:opacity-40 disabled:cursor-not-allowed text-[#eef0f6] border border-[#252936] font-semibold text-sm rounded-xl px-4 py-3 transition-colors cursor-pointer"
+                          >
+                            {hintsUsed >= activeHints.length
+                              ? 'All hints shown'
+                              : `Need a hint? (${hintsUsed}/${activeHints.length})`}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleGiveUp}
+                            className="w-full min-h-[46px] bg-transparent hover:bg-rose-500/10 text-[#a6adc4] hover:text-rose-300 border border-[#252936] hover:border-rose-500/30 font-semibold text-sm rounded-xl px-4 py-2.5 transition-colors cursor-pointer"
+                          >
+                            Show me the answer
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-3 pt-2 border-t border-[#252936]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              usingCustom
+                                ? setView('upload')
+                                : switchPuzzle((activeIndex + 1) % PUZZLES.length)
+                            }
+                            className="w-full min-h-[50px] bg-emerald-500 hover:bg-emerald-400 text-[#0c0d10] font-bold text-base rounded-xl px-4 py-3 cursor-pointer"
+                          >
+                            {usingCustom ? 'Plant another bug →' : 'Next puzzle →'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleRetryPuzzle}
+                            className="w-full min-h-[46px] bg-[#191c24] hover:bg-[#222633] text-[#eef0f6] border border-[#252936] font-semibold text-sm rounded-xl px-4 py-2.5 cursor-pointer"
+                          >
+                            Try this puzzle again
+                          </button>
+                        </div>
+                      )}
+                    </>
                   ) : (
-                    <div className="space-y-3 pt-2 border-t border-[#252936]">
-                      <div className="grid grid-cols-3 gap-2 text-center font-mono">
-                        <div className="rounded-lg bg-[#0c0d10] border border-[#252936] p-2">
-                          <div className="text-[10px] text-[#8b92a8] uppercase">Score</div>
-                          <div className="text-lg font-bold text-amber-400">
-                            {currentRecord?.score}
-                          </div>
+                    <>
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="font-mono text-[11px] uppercase tracking-wider text-amber-400">
+                            {usingCustom ? 'Custom Upload' : `Incident #${activeIndex + 1}`}
+                          </span>
+                          <span className="font-mono text-[11px] text-[#8b92a8]">
+                            {puzzle.difficulty}
+                          </span>
                         </div>
-                        <div className="rounded-lg bg-[#0c0d10] border border-[#252936] p-2">
-                          <div className="text-[10px] text-[#8b92a8] uppercase">Time</div>
-                          <div className="text-lg font-bold text-[#eef0f6]">
-                            {formatTime(displayTime)}
-                          </div>
-                        </div>
-                        <div className="rounded-lg bg-[#0c0d10] border border-[#252936] p-2">
-                          <div className="text-[10px] text-[#8b92a8] uppercase">Hints</div>
-                          <div className="text-lg font-bold text-[#eef0f6]">
-                            {currentRecord?.hintsUsed}/{activeHints.length}
-                          </div>
-                        </div>
+                        <h3 className="text-lg font-bold text-[#eef0f6]">{puzzle.title}</h3>
+                        <p className="text-sm text-[#8b92a8] mt-1 leading-relaxed">
+                          {puzzle.summary}
+                        </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={handleCopyShare}
-                        className="w-full min-h-[46px] bg-emerald-500 hover:bg-emerald-400 text-[#0c0d10] font-semibold text-sm rounded-lg px-4 py-2.5 transition-colors cursor-pointer"
-                      >
-                        {copiedShare ? '✓ Copied shareable score!' : 'Copy shareable score'}
-                      </button>
+                      {!isFinished ? (
+                        <div className="space-y-3 pt-2 border-t border-[#252936]">
+                          <div className="flex items-center gap-2">
+                            <label htmlFor="line-input" className="sr-only">
+                              Line number
+                            </label>
+                            <input
+                              id="line-input"
+                              type="number"
+                              min={1}
+                              max={lines.length}
+                              value={manualLine}
+                              onChange={(e) => {
+                                setManualLine(e.target.value);
+                                const n = Number.parseInt(e.target.value, 10);
+                                setSelectedLine(Number.isFinite(n) ? n : null);
+                              }}
+                              placeholder="Line #"
+                              className="w-24 font-mono text-sm bg-[#0c0d10] border border-[#252936] focus:border-amber-500/70 focus:outline-none rounded-lg px-3 py-2.5 text-[#eef0f6] tabular-nums min-h-[44px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleGuess}
+                              className="flex-1 min-h-[44px] bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-[#0c0d10] font-semibold text-sm rounded-lg px-4 py-2 transition-colors cursor-pointer"
+                            >
+                              {selectedLine ? `Accuse line ${selectedLine}` : 'Submit line'}
+                            </button>
+                          </div>
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={handleRetryPuzzle}
-                          className="min-h-[44px] font-mono text-xs bg-[#191c24] hover:bg-[#222633] text-[#eef0f6] border border-[#252936] rounded-lg px-3 py-2 cursor-pointer"
-                        >
-                          Retry
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => switchPuzzle((activeIndex + 1) % PUZZLES.length)}
-                          className="min-h-[44px] font-mono text-xs bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 rounded-lg px-3 py-2 cursor-pointer"
-                        >
-                          Next puzzle →
-                        </button>
-                      </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={handleHint}
+                              disabled={hintsUsed >= activeHints.length}
+                              className="min-h-[44px] font-mono text-xs bg-[#191c24] hover:bg-[#222633] disabled:opacity-40 disabled:cursor-not-allowed text-[#eef0f6] border border-[#252936] rounded-lg px-3 py-2 transition-colors cursor-pointer"
+                            >
+                              Hint ({hintsUsed}/{activeHints.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleGiveUp}
+                              className="min-h-[44px] font-mono text-xs bg-[#191c24] hover:bg-rose-500/15 hover:text-rose-300 hover:border-rose-500/30 text-[#8b92a8] border border-[#252936] rounded-lg px-3 py-2 transition-colors cursor-pointer"
+                            >
+                              Show me the answer
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-3 pt-2 border-t border-[#252936]">
+                          <div className="grid grid-cols-3 gap-2 text-center font-mono">
+                            <div className="rounded-lg bg-[#0c0d10] border border-[#252936] p-2">
+                              <div className="text-[10px] text-[#8b92a8] uppercase">Score</div>
+                              <div className="text-lg font-bold text-amber-400">
+                                {currentRecord?.score}
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-[#0c0d10] border border-[#252936] p-2">
+                              <div className="text-[10px] text-[#8b92a8] uppercase">Time</div>
+                              <div className="text-lg font-bold text-[#eef0f6]">
+                                {formatTime(displayTime)}
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-[#0c0d10] border border-[#252936] p-2">
+                              <div className="text-[10px] text-[#8b92a8] uppercase">Hints</div>
+                              <div className="text-lg font-bold text-[#eef0f6]">
+                                {currentRecord?.hintsUsed}/{activeHints.length}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={handleCopyShare}
+                            className="w-full min-h-[46px] bg-emerald-500 hover:bg-emerald-400 text-[#0c0d10] font-semibold text-sm rounded-lg px-4 py-2.5 transition-colors cursor-pointer"
+                          >
+                            {copiedShare ? '✓ Copied shareable score!' : 'Copy shareable score'}
+                          </button>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={handleRetryPuzzle}
+                              className="min-h-[44px] font-mono text-xs bg-[#191c24] hover:bg-[#222633] text-[#eef0f6] border border-[#252936] rounded-lg px-3 py-2 cursor-pointer"
+                            >
+                              Retry
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                usingCustom
+                                  ? setView('upload')
+                                  : switchPuzzle((activeIndex + 1) % PUZZLES.length)
+                              }
+                              className="min-h-[44px] font-mono text-xs bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 rounded-lg px-3 py-2 cursor-pointer"
+                            >
+                              {usingCustom ? 'Upload another →' : 'Next puzzle →'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* Feedback Message (shakes on wrong guess!) */}
+                  {statusMessage && (
+                    <div
+                      key={statusMessage.tone === 'error' ? `err-${shakeTick}` : statusMessage.tone}
+                      className={`rounded-xl px-3.5 py-3 text-sm border ${
+                        statusMessage.tone === 'success'
+                          ? 'celebrate-pop bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                          : statusMessage.tone === 'error'
+                            ? 'shake-once bg-rose-500/10 border-rose-500/30 text-rose-300'
+                            : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      }`}
+                    >
+                      {statusMessage.text}
                     </div>
                   )}
-                </>
-              )}
-
-              {/* Feedback Message */}
-              {statusMessage && (
-                <div
-                  className={`rounded-xl px-3.5 py-3 text-sm border ${
-                    statusMessage.tone === 'success'
-                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                      : statusMessage.tone === 'error'
-                        ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-                        : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                  }`}
-                >
-                  {statusMessage.text}
                 </div>
-              )}
-            </div>
 
-            {/* Hints Card */}
-            <div className="rounded-2xl border border-[#252936] bg-[#13151b] p-4 sm:p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-[#9aa2ba]">
-                  {isBeginner ? 'Hints (gentle → direct)' : 'Hints (−150 pts each)'}
-                </h4>
-                <span className="text-xs font-semibold text-amber-400">
-                  {hintsUsed}/{activeHints.length}
-                </span>
-              </div>
-              {hintsUsed === 0 ? (
-                <p className="text-sm text-[#7f87a0]">
-                  {isBeginner
-                    ? 'Need a gentle nudge? Tap "Need a hint?" above anytime.'
-                    : 'No hints revealed yet. Stuck? Click Hint for a nudge.'}
-                </p>
-              ) : (
-                <ul className="space-y-2">
-                  {activeHints.slice(0, hintsUsed).map((hint, i) => (
-                    <li
-                      key={i}
-                      className="text-sm leading-relaxed text-[#e2e6f2] bg-[#0c0d10] border border-[#252936] rounded-xl px-3.5 py-2.5"
-                    >
-                      <span className="font-bold text-amber-400 mr-1.5">#{i + 1}</span>
-                      {hint}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+                {/* Hints Card */}
+                <div className="rounded-2xl border border-[#252936] bg-[#13151b] p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#9aa2ba]">
+                      {isBeginner ? 'Hints (gentle → direct)' : 'Hints (−150 pts each)'}
+                    </h4>
+                    <span className="text-xs font-semibold text-amber-400">
+                      {hintsUsed}/{activeHints.length}
+                    </span>
+                  </div>
+                  {hintsUsed === 0 ? (
+                    <p className="text-sm text-[#7f87a0]">
+                      {isBeginner
+                        ? 'Need a gentle nudge? Tap "Need a hint?" above anytime.'
+                        : 'No hints revealed yet. Stuck? Click Hint for a nudge.'}
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {activeHints.slice(0, hintsUsed).map((hint, i) => (
+                        <li
+                          key={i}
+                          className="view-enter text-sm leading-relaxed text-[#e2e6f2] bg-[#0c0d10] border border-[#252936] rounded-xl px-3.5 py-2.5"
+                        >
+                          <span className="font-bold text-amber-400 mr-1.5">#{i + 1}</span>
+                          {hint}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
 
-            {/* Expert-only Scoring Rules */}
-            {!isBeginner && (
-              <div className="rounded-xl border border-[#252936] bg-[#13151b]/70 p-4 text-[11px] font-mono text-[#8b92a8] space-y-1">
-                <div className="text-[#eef0f6] uppercase tracking-wider mb-1">Scoring</div>
-                <div>Start: 1000 pts · Time: −2 pts/sec (max −500)</div>
-                <div>Hint: −150 pts · Wrong guess: −50 pts</div>
-                <div>Minimum solve score: 50 pts</div>
-              </div>
-            )}
-          </aside>
-        </div>
+                {/* Expert-only Scoring Rules */}
+                {!isBeginner && (
+                  <div className="rounded-xl border border-[#252936] bg-[#13151b]/70 p-4 text-[11px] font-mono text-[#8b92a8] space-y-1">
+                    <div className="text-[#eef0f6] uppercase tracking-wider mb-1">Scoring</div>
+                    <div>Start: 1000 pts · Time: −2 pts/sec (max −500)</div>
+                    <div>Hint: −150 pts · Wrong guess: −50 pts</div>
+                    <div>Minimum solve score: 50 pts</div>
+                  </div>
+                )}
+              </aside>
+            </div>
+          </div>
+        )}
       </main>
 
       <footer className="border-t border-[#252936] mt-10 py-6">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#8b92a8]">
-          <span>Break My Repo · All puzzles run purely as static text in your browser.</span>
+          <span>Break My Repo · Your code is parsed locally and never uploaded or executed.</span>
           <a
             href="https://github.com/zoro-uchiha-007/break-my-repo"
             target="_blank"
